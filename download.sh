@@ -63,11 +63,11 @@ EOF
 fi
 
 echo "Fetching $FILE from $REPO ..."
-# hf prints the absolute path of the cached file on stdout and its progress on
-# stderr; some versions prefix the path with "path=".  Re-running is cheap: it
-# verifies what is already cached instead of downloading again.
-path="$(hf download "$REPO" "$FILE" | tail -1)"
-path="${path#path=}"
+# hf prints its progress on stderr and the cached path last on stdout: bare
+# before 2.4, "path=<file>" under an AI agent, "  path: <file>" in a terminal
+# from 2.5 on.  Re-running is cheap: it verifies what is already cached instead
+# of downloading again.
+path="$(hf download "$REPO" "$FILE" | tail -n 1 | sed 's/^[[:space:]]*path[=:][[:space:]]*//')"
 if [ ! -f "$path" ]; then
     echo "download.sh: hf did not return a usable file path (got: $path)" >&2
     exit 1
