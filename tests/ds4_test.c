@@ -107,6 +107,13 @@ static ds4_engine *test_open_engine(bool quality) {
         .ssd_streaming_preload_experts =
             test_env_u32("DS4_TEST_SSD_STREAMING_PRELOAD_EXPERTS"),
     };
+    /* sf: 795 the automatic cache (75 GiB) plus these tests' two sessions
+     * (8.6 GiB of context) wires about 100 GiB in one engine, at the user
+     * wire limit's edge; it froze the machine. 32 GiB unless asked for. */
+    if (opt.ssd_streaming && opt.ssd_streaming_cache_bytes == 0 &&
+        opt.ssd_streaming_cache_experts == 0) {
+        opt.ssd_streaming_cache_bytes = UINT64_C(32) << 30;
+    }
     TEST_ASSERT(ds4_engine_open(&engine, &opt) == 0);
     return engine;
 }

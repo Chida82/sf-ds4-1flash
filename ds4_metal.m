@@ -13577,19 +13577,45 @@ static int ds4_gpu_stream_expert_alloc_slab_slot(
  * the GPU's wired pages too: from about 86 GB of cache the last ones failed
  * and shrank the cache below the flag (270). The locked slots wait on the
  * free list, as evicted slots do. */
-void ds4_gpu_stream_expert_cache_lock_ahead(void) {
-    if (!g_initialized && !ds4_gpu_init()) return;
-    const uint32_t budget = ds4_gpu_stream_expert_cache_configured_budget();
+int ds4_gpu_stream_expert_cache_lock_ahead(uint64_t wired, uint64_t reserve_bytes) {
+    if (!g_initialized && !ds4_gpu_init()) return 1;
+    uint32_t budget = ds4_gpu_stream_expert_cache_configured_budget();
     if (!g_ssd_streaming_mode || budget == 0 ||
         !ds4_gpu_stream_expert_slab_enabled() ||
         g_stream_expert_cache_expert_bytes == 0 ||
         g_stream_expert_cache_slab_count != 0 ||
         getenv("DS4_METAL_DISABLE_STREAMING_CACHE_LOCK_AHEAD") != NULL) {
-        return;
+        return 1;
     }
     const uint64_t slot_bytes =
         round_up_u64(g_stream_expert_cache_expert_bytes, (uint64_t)getpagesize());
-    if (slot_bytes == 0 || slot_bytes > (uint64_t)NSUIntegerMax) return;
+    if (slot_bytes == 0 || slot_bytes > (uint64_t)NSUIntegerMax) return 1;
+
+    /* sf: 795 what is already wired (another engine, another process, this
+     * engine's statics) plus this cache, the prefill reserve and 760's 6 GiB
+     * GPU margin must fit under the user wire limit: past it the machine
+     * freezes, not mlock. One engine at a time: refuse rather than shrink.
+     * The caller counts the wired bytes; the system counter lags 0.8 s. */
+    const uint64_t gib = 1024ull * 1024ull * 1024ull;
+    uint64_t wire_limit = 0;
+    size_t wire_len = sizeof(wire_limit);
+    const char *test_limit = getenv("DS4_METAL_TEST_WIRE_LIMIT_GIB");
+    if (test_limit) wire_limit = strtoull(test_limit, NULL, 10) * gib;
+    else (void)sysctlbyname("vm.global_user_wire_limit", &wire_limit, &wire_len, NULL, 0);
+    if (wire_limit != 0 && wired != 0) {
+        const uint64_t need = wired + reserve_bytes + 6ull * gib;
+        const uint64_t room_slots = need < wire_limit ? (wire_limit - need) / slot_bytes : 0;
+        if (room_slots < budget) {
+            fprintf(stderr,
+                    "ds4: streaming expert cache of %.2f GiB does not fit: %.2f GiB already wired "
+                    "(other processes and this engine's statics), %.2f GiB prefill reserve and a 6 GiB margin "
+                    "against the %.2f GiB user wire limit leave %.2f GiB\n",
+                    ds4_gpu_gib((uint64_t)budget * slot_bytes), ds4_gpu_gib(wired),
+                    ds4_gpu_gib(reserve_bytes), ds4_gpu_gib(wire_limit),
+                    ds4_gpu_gib(room_slots * slot_bytes));
+            return 0;
+        }
+    }
     uint64_t per_slab = ds4_gpu_stream_expert_slab_target_bytes() / slot_bytes;
     if (per_slab == 0) per_slab = 1;
     if (per_slab > (uint64_t)NSUIntegerMax / slot_bytes) {
@@ -13631,6 +13657,7 @@ void ds4_gpu_stream_expert_cache_lock_ahead(void) {
             g_stream_expert_cache_slab_count,
             ds4_gpu_gib((uint64_t)locked * slot_bytes),
             ds4_gpu_now_ms() - t0);
+    return 1;
 }
 
 static uint64_t ds4_gpu_stream_expert_buffer_object_count(
@@ -14649,6 +14676,12 @@ static void ds4_gpu_stream_expert_cache_clear_all(int reset_stats) {
     g_stream_expert_cache_bytes = 0;
     g_stream_expert_cache_entry_count = 0;
     ds4_gpu_stream_slab_residency_clear();
+    /* sf: 795 a slab dropped while its slots are mlocked stays wired until
+     * the process exits, so the next engine's lock-ahead adds to it. */
+    @autoreleasepool {
+        for (uint32_t slot = 0; slot < g_stream_expert_cache_slab_total_slots; slot++)
+            (void)ds4_gpu_stream_expert_slab_unlock_slot(slot);
+    }
     for (uint32_t i = 0; i < g_stream_expert_cache_slab_count; i++) {
         g_stream_expert_cache_slabs[i] = nil;
         g_stream_expert_cache_slab_start_slot[i] = 0;

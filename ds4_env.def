@@ -430,6 +430,7 @@ DS4_ENV(DS4_METAL_STREAMING_PREFILL_SELECTED_READAHEAD_GAP, tuning, unset, "Laye
 DS4_ENV(DS4_METAL_STREAMING_PREFILL_SELECTED_READAHEAD_PROFILE, probe, unset, "Time the selected-expert readahead in streaming prefill")
 DS4_ENV(DS4_METAL_STREAMING_SELECTED_READAHEAD_PROFILE, probe, unset, "Time the decode selected-expert readahead (sync, readback, advise)")
 DS4_ENV(DS4_METAL_SUM_ROWS_SOURCE, probe, unset, "Override path for metal/sum_rows.metal when assembling the Metal library")
+DS4_ENV(DS4_METAL_TEST_WIRE_LIMIT_GIB, test, any, "SSD streaming lock-ahead: user wire limit in GiB instead of vm.global_user_wire_limit, to test the refusal of a cache that does not fit")
 DS4_ENV(DS4_METAL_TEST_POISON_COMPRESSOR_EXACT_REDUCTION_SCRATCH, test, any, "Fill the compressor exact-reduction scratch with NaN before the fused kernel, to prove it is overwritten")
 DS4_ENV(DS4_METAL_TEST_V41_UNFUSED_TOPK, test, any, "V4.1 decode top-512: the staged prefix merges only, without the fused last levels (kernel test)")
 DS4_ENV(DS4_METAL_TP_SESSION_BATCH, disable, unset, "Set to 0 to stop batching multiple sessions in one decode under tensor parallel")

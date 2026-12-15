@@ -40,6 +40,7 @@
 #include <sys/param.h>
 #include <dispatch/dispatch.h>
 #include <sys/sysctl.h>
+#include <mach/mach.h>
 #include <stdarg.h>
 #include <time.h>
 #include <unistd.h>
@@ -25992,6 +25993,7 @@ typedef enum {
 } ds4_vision_kind;
 
 struct ds4_engine {
+    uint64_t wired_at_open; /* sf: 795 machine wired bytes before this engine locked anything */
     char *model_path;
     uint64_t ds41_session_bytes;
     ds4_model model;
@@ -30921,6 +30923,18 @@ int ds4_engine_open(ds4_engine **out, const ds4_engine_options *opt) {
     return ds4_engine_open_internal(out, opt);
 }
 
+static uint64_t g_wired_before_last_engine;
+
+/* sf: 795 machine-wide wired bytes, what vm.global_user_wire_limit counts.
+ * The counter lags a change by about 0.8 s. */
+static uint64_t ds4_machine_wired_bytes(void) {
+    vm_statistics64_data_t vm;
+    mach_msg_type_number_t n = HOST_VM_INFO64_COUNT;
+    if (host_statistics64(mach_host_self(), HOST_VM_INFO64, (host_info64_t)&vm, &n) != KERN_SUCCESS)
+        return 0;
+    return (uint64_t)vm.wire_count * (uint64_t)vm_kernel_page_size;
+}
+
 static int ds4_engine_open_internal(ds4_engine **out,
                                      const ds4_engine_options *opt) {
     ds4_env_report(); /* sf: DS4_* switches out of their normal state, once per process (ds4_env.h) */
@@ -30930,7 +30944,25 @@ static int ds4_engine_open_internal(ds4_engine **out,
         *out = NULL;
         return 1;
     }
+    /* sf: 795 an engine closed in this process releases its cache within
+     * about 1.6 s; until then this one's lock-ahead would stack on it. Wait
+     * until the machine is back to what was wired before it, at most 5 s. */
+    if (g_wired_before_last_engine != 0) {
+        const uint64_t target = g_wired_before_last_engine + (1ull << 30);
+        uint64_t now = ds4_machine_wired_bytes();
+        for (int ms = 0; now > target; ms += 50) {
+            if (ms >= 5000) {
+                fprintf(stderr, "ds4: %.2f GiB more wired than before the previous engine opened, 5 s after it closed\n",
+                        (now - g_wired_before_last_engine) / 1073741824.0);
+                break;
+            }
+            usleep(50000);
+            now = ds4_machine_wired_bytes();
+        }
+        g_wired_before_last_engine = 0;
+    }
     ds4_engine *e = xcalloc(1, sizeof(*e));
+    e->wired_at_open = ds4_machine_wired_bytes();
     e->model.fd = -1;
     e->vision_model.fd = -1;
     e->backend = opt->backend;
@@ -31277,6 +31309,7 @@ static int ds4_engine_open_internal(ds4_engine **out,
 #endif
         ds4_gpu_set_streaming_expert_cache_budget(e->ssd_streaming_cache_experts);
         bool statics_pageable = e->ssd_streaming && !load_slice && !tp_shard;
+        uint64_t statics_locked = 0;
         /* Keep the weights used by every token from competing with streamed
          * experts in the file cache. These bytes are already in the model
          * budget; munmap in model_close releases the locks. */
@@ -31344,6 +31377,7 @@ static int ds4_engine_open_internal(ds4_engine **out,
                         "; pageable %.2f GiB\n", locked / 1073741824.0,
                         failed / 1073741824.0);
                 statics_pageable = failed > 0;
+                statics_locked = locked;
                 free(spans.v);
             }
         }
@@ -31357,7 +31391,14 @@ static int ds4_engine_open_internal(ds4_engine **out,
             uint64_t slab_expert_bytes = 0;
             if (ds4_streaming_routed_expert_bytes(&e->weights, &slab_expert_bytes)) {
                 ds4_gpu_set_streaming_expert_cache_expert_bytes(slab_expert_bytes);
-                if (!load_slice && !tp_shard) ds4_gpu_stream_expert_cache_lock_ahead();
+                if (!load_slice && !tp_shard &&
+                    !ds4_gpu_stream_expert_cache_lock_ahead(
+                        e->wired_at_open ? e->wired_at_open + statics_locked : 0,
+                        e->ssd_streaming_prefill_headroom_bytes)) {
+                    ds4_engine_close(e);
+                    *out = NULL;
+                    return 1;
+                }
                 uint32_t routed = 0, boosted = 0;
                 for (uint32_t il = 0; il < DS4_N_LAYER; il++) {
                     const ds4_layer_weights *l = &e->weights.layer[il];
@@ -32302,6 +32343,9 @@ void ds4_engine_close(ds4_engine *e) {
         e->shared_prefill_workspace_ready = false;
     }
     ds4_gpu_cleanup();
+    /* sf: 795 Metal gives the wired pages back after close returns; the next
+     * open in this process waits for them (ds4_engine_open_internal). */
+    if (e->ssd_streaming && e->wired_at_open != 0) g_wired_before_last_engine = e->wired_at_open;
 #endif
     ds4_ssd_memory_lock_release(&e->simulated_memory);
     ds4_release_instance_lock();

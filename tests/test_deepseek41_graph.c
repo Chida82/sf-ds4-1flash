@@ -2,6 +2,7 @@
 #include "../ds4.c"
 #include <assert.h>
 #include <sys/wait.h>
+#include <mach/mach.h>
 
 #define REQUIRE(x) do { if (!(x)) { \
     fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #x); goto done; \
@@ -1935,6 +1936,119 @@ static bool steer_digest(ds4_session *s, const ds4_tokens *tokens, uint64_t *out
     return true;
 }
 
+/* sf: 795 machine-wide wired bytes (wire_count pages), the memory an engine
+ * locks; ds4_engine_close must give it back before the next open. */
+static double wired_gib(void) {
+    vm_statistics64_data_t vm;
+    mach_msg_type_number_t n = HOST_VM_INFO64_COUNT;
+    if (host_statistics64(mach_host_self(), HOST_VM_INFO64, (host_info64_t)&vm, &n) != KERN_SUCCESS)
+        return -1.0;
+    return (double)vm.wire_count * (double)vm_kernel_page_size / (double)(1ull << 30);
+}
+
+enum { REOPEN_CYCLES = 3, REOPEN_PREFIX = 256, REOPEN_STEPS = 16 };
+
+/* sf: 795 three engines in turn, 16 GiB cache each: no cycle wires more
+ * than the first (a close that kept its cache would add 8.4 GiB per cycle),
+ * the machine is back to its start within 5 s of the last close, and every
+ * cycle decodes the same logits. The system counter lags by about 0.8 s, so
+ * the comparison uses the reading after decode, seconds after the open. A
+ * cycle that leaves more than 20 GiB stops the run before the next open. */
+static int check_engine_reopen(const char *path, const char *prompt_path) {
+    char *prompt = NULL, err[256] = "";
+    size_t prompt_bytes;
+    uint64_t first[REOPEN_STEPS + 1] = {0};
+    bool kept = false;
+    double worked0 = 0.0;
+    int rc = 1;
+    REQUIRE(read_text_file(prompt_path, &prompt, &prompt_bytes));
+    const double base = wired_gib();
+    REQUIRE(base >= 0.0);
+    fprintf(stderr, "engine reopen: wired before the first open %.2f GiB\n", base);
+    for (int cycle = 0; cycle < REOPEN_CYCLES; cycle++) {
+        ds4_engine *engine = NULL;
+        ds4_session *s = NULL;
+        ds4_tokens tokens = {0};
+        ds4_engine_options opt = {.model_path = path, .backend = DS4_BACKEND_METAL,
+            .context_size = 4096, .power_percent = 100, .ssd_streaming = true,
+            .ssd_streaming_cache_bytes = UINT64_C(16) << 30};
+        REQUIRE(ds4_engine_open(&engine, &opt) == 0);
+        const double opened = wired_gib();
+        ds4_tokenize_text(engine, prompt, &tokens);
+        REQUIRE(tokens.len > REOPEN_PREFIX + REOPEN_STEPS);
+        REQUIRE(ds4_session_create(&s, engine, 4096) == 0);
+        ds4_tokens input = {.v = tokens.v, .len = REOPEN_PREFIX, .cap = REOPEN_PREFIX};
+        REQUIRE(ds4_session_sync(s, &input, err, sizeof(err)) == 0);
+        bool same = true;
+        for (int step = 0; step <= REOPEN_STEPS; step++) {
+            const uint64_t h = steer_hash(1469598103934665603ull, s->logits, DS4_N_VOCAB * sizeof(float));
+            if (cycle == 0) first[step] = h;
+            else if (first[step] != h) same = false;
+            if (step == REOPEN_STEPS) break;
+            REQUIRE(ds4_session_eval(s, tokens.v[REOPEN_PREFIX + step], err, sizeof(err)) == 0);
+        }
+        const double worked = wired_gib();
+        ds4_session_free(s);
+        ds4_tokens_free(&tokens);
+        ds4_engine_close(engine);
+        if (cycle == 0) worked0 = worked;
+        fprintf(stderr, "engine reopen: cycle %d wired open %.2f, after decode %.2f GiB (%+.2f against cycle 0)\n",
+                cycle, opened, worked, worked - worked0);
+        if (!same) {
+            fprintf(stderr, "engine reopen: cycle %d logits differ from cycle 0\n", cycle);
+            goto done;
+        }
+        if (worked - worked0 > 20.0) {
+            fprintf(stderr, "engine reopen: cycle %d wired %.2f GiB more than cycle 0; stopping\n",
+                    cycle, worked - worked0);
+            goto done;
+        }
+        /* After-decode readings vary by about 1.1 GiB; a kept cache adds 8.4. */
+        if (worked - worked0 > 3.0) kept = true;
+    }
+    double closed = wired_gib();
+    for (int ms = 0; ms < 5000 && closed - base > 1.0; ms += 100) {
+        usleep(100000);
+        closed = wired_gib();
+    }
+    fprintf(stderr, "engine reopen: after the last close %.2f GiB (%+.2f against the start)\n",
+            closed, closed - base);
+    if (kept || closed - base > 1.0) {
+        fprintf(stderr, "engine reopen: an engine kept memory wired after its close\n");
+        goto done;
+    }
+    /* A wire limit 3 GiB short of what the 16 GiB engine needs refuses the
+     * open (statics 9.37 + cache 8.41 + reserve 7.12 + margin 6 above base),
+     * and the refused open leaves nothing wired. */
+    {
+        char limit[32];
+        snprintf(limit, sizeof(limit), "%d", (int)(base + 28.0));
+        setenv("DS4_METAL_TEST_WIRE_LIMIT_GIB", limit, 1);
+        ds4_engine *engine = NULL;
+        ds4_engine_options opt = {.model_path = path, .backend = DS4_BACKEND_METAL,
+            .context_size = 4096, .power_percent = 100, .ssd_streaming = true,
+            .ssd_streaming_cache_bytes = UINT64_C(16) << 30};
+        const int open_rc = ds4_engine_open(&engine, &opt);
+        unsetenv("DS4_METAL_TEST_WIRE_LIMIT_GIB");
+        if (engine) ds4_engine_close(engine);
+        double after = wired_gib();
+        for (int ms = 0; ms < 5000 && after - base > 1.0; ms += 100) {
+            usleep(100000);
+            after = wired_gib();
+        }
+        fprintf(stderr, "engine reopen: wire limit %s GiB: open rc %d, then wired %+.2f GiB\n",
+                limit, open_rc, after - base);
+        REQUIRE(open_rc != 0 && after - base <= 1.0);
+    }
+    fprintf(stderr, "V4.1 engine reopen: %d cycles, no cycle wired more than the first, wired back within 1 GiB, a cache over the wire limit refused, "
+            "%d identical logits per cycle PASS\n", REOPEN_CYCLES, REOPEN_STEPS + 1);
+    rc = 0;
+done:
+    if (err[0]) fprintf(stderr, "%s\n", err);
+    free(prompt);
+    return rc;
+}
+
 /* sf: 630 a session with steering off is the unsteered model, bitwise, and
  * switching a steered session off drops its state and recomputes it unsteered. */
 static int check_steering_session(const char *path, const char *profile, const char *prompt_path) {
@@ -2794,6 +2908,8 @@ int main(int argc, char **argv) {
         return check_prefill_alias_fallback(argv[1], argv[3]);
     if (argc == 4 && !strcmp(argv[2], "--chunk-prefill"))
         return check_wide_prefill(argv[1], argv[3], false, false, "DS4_METAL_DISABLE_V41_WIDE_CHUNK");
+    if (argc == 4 && !strcmp(argv[2], "--engine-reopen"))
+        return check_engine_reopen(argv[1], argv[3]);
     if (argc == 5 && !strcmp(argv[2], "--steering-session"))
         return check_steering_session(argv[1], argv[3], argv[4]);
     if (argc == 5 && !strcmp(argv[2], "--decode-switch"))
@@ -2836,7 +2952,7 @@ int main(int argc, char **argv) {
                         "--prefill-alias-fallback PROMPT_FILE | "
                         "--sweep-partitions PROMPT_FILE | "
                         "--deferred-decoder PROMPT_FILE | "
-                        "--decoder-suffix PROMPT_FILE | --decoder-suffix-medium PROMPT_FILE | --decode-switch PROMPT_FILE SWITCH | --session-accounting | --memory-plan | "
+                        "--engine-reopen PROMPT_FILE | --decoder-suffix PROMPT_FILE | --decoder-suffix-medium PROMPT_FILE | --decode-switch PROMPT_FILE SWITCH | --session-accounting | --memory-plan | "
                         "RENDERED_PROMPT [GENERATE])\n", argv[0]);
         return 2;
     }

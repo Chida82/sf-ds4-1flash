@@ -150,13 +150,28 @@ only to a fresh process. Measure one from a fixed state: drop the GGUF
 (`speed-bench/residency/touch.py <gguf> evict .`) and read the statics back
 (`touch.py <gguf> warm`). No root is needed.
 
-A process that closes an engine and opens another keeps the first cache
-wired until it exits: a test that opened three 32 GiB engines in turn measured
-47, 72 and 98 GB wired (`vm_stat`, 2026-10-13), each open locking its full
-24.9 GiB, and the same test with 64 GiB froze the machine at its second open.
-Until `ds4_engine_close` releases the cache, a test that reopens the engine in
-one process uses 32 GiB at most (`--prefill-replica`);
-anything larger runs each engine in its own process.
+Engines open one at a time, and since `795` `ds4_engine_close` gives back
+what the engine wired. Before, it dropped the cache slabs with their slots
+still mlocked. Every closed engine stayed wired until the process exited, so
+a test that reopened the engine stacked caches: three 16 GiB engines in turn
+measured +9.4, +19.7 and +26.7 GiB, and two-engine `ds4_test` entries at the
+automatic cache froze the machine twice. Metal returns the pages, and the
+machine's wired counter shows them, 0.8-1.6 s after close. So the next open
+in the same process waits, at most 5 s, until the counter is back to what was
+wired before the previous engine opened. A process that exits after close
+does not wait. An engine that does not fit does not start. Lock-ahead
+refuses the open when what is already wired (other processes, this engine's
+statics), the full cache, the prefill reserve and a 6 GiB margin would pass
+`vm.global_user_wire_limit`, and the error names both sides. It does not
+shrink the cache: engines run one at a time. `82GB` and the automatic cache
+fit on an idle machine. A manual `90GB` does not, and neither does a second
+engine next to the sfctl service.
+`make test-deepseek41-engine-reopen` checks both (16 GiB engines; the
+refusal through `DS4_METAL_TEST_WIRE_LIMIT_GIB`).
+`ds4_test` in streaming uses a 32 GiB cache unless
+`DS4_TEST_SSD_STREAMING_CACHE_GB` asks for another. At the automatic cache,
+one engine of its two-session entries wires about 100 GiB (two contexts on
+top of 75 GiB of cache) and reaches the user wire limit by itself.
 
 The time to first token is set by the prefill schedule (`ds41_prefill_count`).
 A prompt runs as SSD layer sweeps, and a remainder under 256 tokens after the
