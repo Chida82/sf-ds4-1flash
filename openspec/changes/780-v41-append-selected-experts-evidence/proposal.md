@@ -1,5 +1,8 @@
 # Proposal
 
+On hold: superseded by `840-v41-short-prompt-selective` until it decides
+(upstream `977ed6d`/`f45833a`/`2c2efba` implement this route-first delivery).
+
 ## Why
 
 A chat-turn append of 256-1000 tokens runs as one layer sweep (`770`), and

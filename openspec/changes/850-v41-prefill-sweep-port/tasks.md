@@ -1,0 +1,36 @@
+# Tasks
+
+Rules for every task:
+- Line numbers drift; find sites with `grep -n`.
+- A test passes when its output names the tests that ran.
+- Never commit or push: staging is allowed, a commit needs the owner's request.
+- Timing runs need the owner to say the machine is free. Tests do not.
+- One model process at a time. After stopping one, wait 15 s for the lock.
+- Never edit a tree while `ab_bench.py` is running on it: it rebuilds.
+- When a task says STOP, stop, write what you found in the task line, and report.
+- After ticking a task, append its result to the same line (`Result: ...`).
+
+## 1. Gate and setup
+
+- [ ] 1.1 Gate: `840` archived or closed.
+- [ ] 1.2 Worktrees `.claude/worktrees/850` (branch `850-v41-prefill-sweep-port` from `main`) and `.claude/worktrees/850-base` (detached `main`). `make`, `make test`: baseline counts.
+
+## 2. S1: last tile in the same pass
+
+- [ ] 2.1 Read: `ds41_prefill_count`, the sweep loop (tile loop, `first`/`needed` of the suffix, encoder chunk cap, per-tile bind/advance of the explicit buffers), `carry_cap`; upstream `4dd489e`. Result: the sites to change and the row-view fields the tail tile needs, with `file:line`. STOP if the explicit buffers advance per tile rather than per layer.
+- [ ] 2.2 Port (design D1-D3) with `DS4_METAL_DISABLE_V41_LAST_TILE_PASS` (`ds4_env.def`, disable). Verify: `make`, `make test` (env-check +1).
+- [ ] 2.3 Comparison mode `--last-tile-pass` in `tests/test_deepseek41_graph.c` (cold 10000, 64 decode steps, append 2500; a second session above `carry_cap` if reachable at ctx 32768) and Makefile target `test-deepseek41-last-tile-pass`. Verify: pass line per point; prove it can fail with a one-line hack, then revert.
+- [ ] 2.4 Existing tests: `--decoder-suffix`, `--decoder-suffix-medium`, `--wide-prefill`, `--prefill-parity`, `make test-deepseek41-steering-session`.
+- [ ] 2.5 Harness (ask first): `--kinds cold-10000,append-medium,cold-5000 --guards guard-16896 --bitwise --budget 3600`. Verdict.
+
+## 3. S2: delivery gate (timing: ask first)
+
+- [ ] 3.1 Find upstream `2c2efba`'s per-layer prefill timing output (env or stderr). Result: the variable and the line format.
+- [ ] 3.2 Design D4 runs: both builds, cold 5000 and 10000, evict + warm before each, three runs. Table of median per-layer wait for experts.
+- [ ] 3.3 Gate: upstream lower by more than 10% → stop here and report to the owner with a proposal for a delivery port as its own change. Otherwise record `86800a7` and `008c516` as `history` with the table.
+
+## 4. Close
+
+- [ ] 4.1 Kept S1: final review pass, rerun 2.3/2.4 if runtime code changed; parity oracle from StarForge (`SF_PARITY_FLAGS=--ssd-streaming tools/parity-check.sh sf-ds4-1flash`). STOP if red.
+- [ ] 4.2 Docs: `AGENTS.md` prefill bullets (the last-tile pass, its switch and test), `speed-bench/perf-record.md` section `## 850 last tile in the same pass, delivery against upstream (<date>)`, `docs/upstream-prs.md` lines for `4dd489e`, `86800a7`, `008c516`, `2c2efba` (Q2 part -> `840`).
+- [ ] 4.3 Report to the owner. Nothing committed.

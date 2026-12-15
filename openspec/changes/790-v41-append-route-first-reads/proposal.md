@@ -1,5 +1,8 @@
 # Proposal
 
+On hold: superseded by `840-v41-short-prompt-selective` until it decides
+(upstream `977ed6d`/`f45833a`/`2c2efba` implement this route-first delivery).
+
 Gated on `780-v41-append-selected-experts-evidence`: this change starts only
 after `780` records `GO` in `speed-bench/perf-record.md`.
 
