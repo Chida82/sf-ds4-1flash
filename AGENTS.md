@@ -163,7 +163,9 @@ does not wait. An engine that does not fit does not start. Lock-ahead
 refuses the open when what is already wired (other processes, this engine's
 statics), the full cache, the prefill reserve and a 6 GiB margin would pass
 `vm.global_user_wire_limit`, and the error names both sides. It does not
-shrink the cache: engines run one at a time. `82GB` and the automatic cache
+shrink the cache: engines run one at a time. Before it refuses, it reads the
+counter again for up to 5 s, since a process that has just exited returns its
+pages 1-2 s late (the harness's back-to-back runs met this). `82GB` and the automatic cache
 fit on an idle machine. A manual `90GB` does not, and neither does a second
 engine next to the sfctl service.
 `make test-deepseek41-engine-reopen` checks both (16 GiB engines; the

@@ -31391,13 +31391,22 @@ static int ds4_engine_open_internal(ds4_engine **out,
             uint64_t slab_expert_bytes = 0;
             if (ds4_streaming_routed_expert_bytes(&e->weights, &slab_expert_bytes)) {
                 ds4_gpu_set_streaming_expert_cache_expert_bytes(slab_expert_bytes);
-                if (!load_slice && !tp_shard &&
-                    !ds4_gpu_stream_expert_cache_lock_ahead(
-                        e->wired_at_open ? e->wired_at_open + statics_locked : 0,
-                        e->ssd_streaming_prefill_headroom_bytes)) {
-                    ds4_engine_close(e);
-                    *out = NULL;
-                    return 1;
+                /* sf: a process that has just exited returns its wired pages
+                 * 1-2 s late, so a refusal re-reads the counter for up to 5 s
+                 * first; the fresh reading already holds this engine's statics. */
+                uint64_t wired = e->wired_at_open ? e->wired_at_open + statics_locked : 0;
+                for (int ms = 0; !load_slice && !tp_shard; ms += 250) {
+                    const bool last = wired == 0 || ms >= 5000;
+                    if (ds4_gpu_stream_expert_cache_lock_ahead(wired,
+                            e->ssd_streaming_prefill_headroom_bytes, last)) break;
+                    if (last) {
+                        ds4_engine_close(e);
+                        *out = NULL;
+                        return 1;
+                    }
+                    usleep(250000);
+                    wired = ds4_machine_wired_bytes();
+                    e->wired_at_open = wired > statics_locked ? wired - statics_locked : 0;
                 }
                 uint32_t routed = 0, boosted = 0;
                 for (uint32_t il = 0; il < DS4_N_LAYER; il++) {

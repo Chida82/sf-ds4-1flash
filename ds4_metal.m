@@ -13577,7 +13577,7 @@ static int ds4_gpu_stream_expert_alloc_slab_slot(
  * the GPU's wired pages too: from about 86 GB of cache the last ones failed
  * and shrank the cache below the flag (270). The locked slots wait on the
  * free list, as evicted slots do. */
-int ds4_gpu_stream_expert_cache_lock_ahead(uint64_t wired, uint64_t reserve_bytes) {
+int ds4_gpu_stream_expert_cache_lock_ahead(uint64_t wired, uint64_t reserve_bytes, int report) {
     if (!g_initialized && !ds4_gpu_init()) return 1;
     uint32_t budget = ds4_gpu_stream_expert_cache_configured_budget();
     if (!g_ssd_streaming_mode || budget == 0 ||
@@ -13606,7 +13606,7 @@ int ds4_gpu_stream_expert_cache_lock_ahead(uint64_t wired, uint64_t reserve_byte
         const uint64_t need = wired + reserve_bytes + 6ull * gib;
         const uint64_t room_slots = need < wire_limit ? (wire_limit - need) / slot_bytes : 0;
         if (room_slots < budget) {
-            fprintf(stderr,
+            if (report) fprintf(stderr,
                     "ds4: streaming expert cache of %.2f GiB does not fit: %.2f GiB already wired "
                     "(other processes and this engine's statics), %.2f GiB prefill reserve and a 6 GiB margin "
                     "against the %.2f GiB user wire limit leave %.2f GiB\n",
