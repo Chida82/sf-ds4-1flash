@@ -253,6 +253,32 @@ into `ds4.h`, `ds4_eval.c`, `ds4_bench.c` and the tests. The rest:
 | `3df94e1` | overlap V4.1 Q2 demand reads with the shared expert | already here | `132`/`210`: the router batch is committed alone and the shared expert runs on the GPU while the CPU reads the ids and starts the misses. The commit also depends on `a646358`'s `forecast_enabled` |
 | `a646358` | read ahead for V4.1 experts during disk-bound decode | candidate, not ported | the next layer's router on the GPU, then `F_RDADVISE` for up to four cold guesses, gated by recent physical reads. The CPU and int8 guesses of `145`/`170` lost 2.1% and 0.7% (rejected ideas), but a GPU guess costs less. About 180 lines on decode code this child restructured (`30`, `145`): a port with its own A/B |
 
+Upstream commits after the sync (`9954874..2c2efba`, plus `a646358` above),
+grouped into the changes that evaluate them against this child (`800`):
+
+| Commit | Subject | Verdict |
+|---|---|---|
+| `4dd489e` | carry the last partial tile in the same SSD pass | candidate -> 850 |
+| `86800a7` | two reusable Metal layers (`ds4_gpu_stream_layers`) | candidate -> 850 (this child's `100`/`268` explicit buffers) |
+| `008c516` | reuse cached experts during prefill | candidate -> 850 (this child's cache blit of `100`) |
+| `2c2efba` | MXFP4 limit 2048, lookahead cap 256 | candidate -> 850 (Q2 part -> 840) |
+| `da02932` | lookahead over the full MoE duration | candidate -> 830 |
+| `cabeccf` | forecast for token-major prompt steps | candidate -> 830 |
+| `bc6d1c6` | lend the prefill reserve to the decode cache | candidate -> 860 |
+| `f45833a` | predict the next layer for short prompts | candidate -> 840 |
+| `5cbfdf9` | 32-255-row tails with single-token kernels while the layer is present | candidate -> 840 |
+| `977ed6d` | group single-row routes for 96-255 rows | candidate -> 840 |
+| `95dcfa3` | grouped routes from 64 rows | candidate -> 840 |
+| `8844e24` | `ds41_stream_layers_fit` at session creation | candidate -> 840 |
+| `23d2654` | decay 96 tokens, seed priority | candidate -> 810 |
+| `7ee4189` | flush after attention before the router in streamed Q2 decode | candidate -> 820 |
+| `151057e` | tests | with its groups (840, 850) |
+| `5c7abc1` | docs | docs only |
+
+`800` (perf-record, "800 upstream 2c2efba against this child on 1214")
+measured the range: this child stays ahead except on a cold 512-token prompt
+(upstream 7.3 s, here 12.0) and one- and two-tile prefill (4-5%).
+
 ## PRs
 
 | PR | Title | State | Head analyzed | Commits | Analyzed | Summary |

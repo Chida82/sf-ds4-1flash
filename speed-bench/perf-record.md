@@ -2713,6 +2713,75 @@ and runs faster after a sweep than after token-major rows.
 
 Record row: `| sf/770-v41-short-append-sweep | 2026-11-07 | b148f20 | DeepSeek-V4.1-Flash-1017-IQ2_XXS-Q2_K-imatrix.gguf | 34 | CHANGED | 30.4 (+0.9%) | 31.1 (-0.4%) |  |  | 12.7 (-0.2%) |  | 22.7 (+0.0%) | 6.24 (+52.3%) | 6.68 (+17.4%) |  |  | 67.7 (-0.2%) |`
 
+## 800 upstream 2c2efba against this child on 1214 (2026-12-15)
+
+Three builds on the 1214 Q2 GGUF:
+- U0, upstream `9954874` (this child's merge-base);
+- U1, upstream `2c2efba` (16 commits later);
+- C, this child's `main` at `14d60a1e`.
+
+They ran through `speed-bench/readme_bench.py`, whose protocol replaces the
+scratch script of the change's design D2. Its `ds4` column runs upstream's
+`ds4-bench` with the same flags. The README protocol applies: 80GB cache,
+`fanboost` cool-down to a measured target, one block per build from an
+emptied file cache with two discarded warm-ups, three measured runs,
+medians. Commands:
+
+```sh
+python3 speed-bench/readme_bench.py sweep --ds4 <up-2c2efba> --columns ds4,sf --runs 3
+python3 speed-bench/readme_bench.py sweep --ds4 <up-9954874> --columns ds4 --runs 3
+python3 speed-bench/readme_bench.py short --ds4 <up-2c2efba> --columns ds4,sf --runs 3
+python3 speed-bench/readme_bench.py short --ds4 <up-9954874> --columns ds4 --runs 3
+```
+
+The two U0 runs follow the U1/C runs, separated by their own cool-downs.
+`fanboost` re-enabled its thermal protection once between invocations, and
+those runs were repeated after `fanboost pause`.
+
+| Metric | U0 `9954874` | U1 `2c2efba` | C `main` | U1/U0 | C vs U1 |
+|---|---:|---:|---:|---:|---:|
+| prefill 2048 t/s | 123.8 | 191.2 | 180.8 | +54% | -5.4% |
+| prefill 4096 t/s | 114.9 | 245.5 | 236.3 | +114% | -3.7% |
+| prefill 8192 t/s | 215.7 | 321.6 | 424.8 | +49% | +32.1% |
+| prefill 16384 t/s | 355.7 | 457.9 | 613.7 | +29% | +34.0% |
+| prefill 32768 t/s | 504.4 | 599.1 | 738.8 | +19% | +23.3% |
+| steady decode 2048 t/s | 16.4 | 24.3 | 31.9 | +48% | +31.4% |
+| steady decode 8192 t/s | 21.6 | 26.5 | 32.5 | +23% | +22.8% |
+| steady decode 32768 t/s | 21.2 | 23.0 | 31.0 | +8% | +34.6% |
+| first token 2048 ms | 3400 | 665 | 151 | 5.1x | 4.4x |
+| first token 8192 ms | 2349 | 385 | 139 | 6.1x | 2.8x |
+| short: ttft 512 s | 14.8 | 7.3 | 12.0 | 2.0x | -39% |
+| short: append +512 at 512 s | 20.0 | 19.8 | 6.9 | 1.0x | 2.9x |
+| short: append +512 at 1024 s | 19.5 | 19.2 | 6.8 | 1.0x | 2.8x |
+
+The 16 commits make upstream much faster, but this child stays ahead in
+decode, in the first token, in prefill from 8192 and in chat-sized appends.
+That is `770`'s 256-row warm minimum, while upstream runs appends under
+1024 rows token by token. U1 wins in two places:
+- a cold 512-token prompt, 7.3 s against 12.0, which is `977ed6d` and
+  `2c2efba`'s selective one-tile reads;
+- one- and two-tile prefill (2048, 4096), by 4-5%.
+
+The sf first-token column is noisy (spread up to 155% at 16384); its order
+of magnitude is not in doubt.
+
+No output check was run (design D5). The sync's parity oracle compared C
+with U0, and the U0/U1 question stays with each group's own bitwise test.
+
+Verdicts (design D4):
+
+| Group | Scenario | U1/U0 | C vs U1 | Verdict |
+|---|---|---:|---:|---|
+| `850` last tile | prefill above 8192 with a partial tile | +19..49% | C ahead 23-34% | keep place: the sweep's 16384/32768 have no partial tile; `850`'s own A/B decides |
+| `840` short prompts | ttft 512; prefill 2048/4096 | 2.0x; +54/+114% | C behind 39%; 4-5% | **up**: the only scenario where U1 beats C clearly |
+| `810` decay 96 | decode | +8..48% | C ahead 22-35% | keep: the gain is spread over many decode commits |
+| `830` readahead | decode, first token | as above | C ahead | keep, low expectation |
+| `820` attention submit | decode | as above | C ahead | keep |
+| `860` reserve lend | decode cache | as above | C ahead | keep last |
+
+The segment start row (A/A on `main`) is not part of this record. Every
+change of the series measures against its own `main` worktree.
+
 ## Adding a row
 
 1. `SF_PARITY_FLAGS=--ssd-streaming tools/parity-check.sh sf-ds4-1flash` from
