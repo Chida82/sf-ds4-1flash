@@ -241,9 +241,9 @@ from the same temperature:
 
 ```sh
 python3 speed-bench/readme_bench.py sweep --ds4 <ds4 tree at the merge-base> \
-  --replica /Volumes/<drive>/sf-ds4-1flash/DeepSeek-V4.1-Flash-1017-IQ2_XXS-Q2_K-imatrix.gguf
+  --replica /Volumes/<drive>/sf-ds4-1flash/DeepSeek-V4.1-Flash-1214-IQ2_XXS-Q2_K-imatrix.gguf
 python3 speed-bench/readme_bench.py shapes \
-  --replica /Volumes/<drive>/sf-ds4-1flash/DeepSeek-V4.1-Flash-1017-IQ2_XXS-Q2_K-imatrix.gguf
+  --replica /Volumes/<drive>/sf-ds4-1flash/DeepSeek-V4.1-Flash-1214-IQ2_XXS-Q2_K-imatrix.gguf
 python3 speed-bench/readme_bench.py short --ds4 <ds4 tree at the merge-base>
 ```
 

@@ -16,7 +16,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "download.sh"
 DEFAULT_LINK = "deepseek-v4.1-flash.gguf"
-MAIN = "DeepSeek-V4.1-Flash-1017-IQ2_XXS-Q2_K-imatrix.gguf"
+MAIN = "DeepSeek-V4.1-Flash-1214-IQ2_XXS-Q2_K-imatrix.gguf"
 VISION = "DeepSeek-V4.1-Flash-Vision.gguf"
 
 

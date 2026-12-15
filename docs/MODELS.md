@@ -17,7 +17,7 @@ weights; your cached token or `HF_TOKEN` is used when present.
 
 | Component | File size | Main weights |
 | --- | ---: | ---: |
-| `main` (1017) | 341 GiB | 152 GiB |
+| `main` (1214) | 341 GiB | 152 GiB |
 
 It uses imatrix-calibrated routed experts and includes 189 GiB of Engram
 tables. Engram rows are read directly from the file as needed in every mode,
@@ -60,7 +60,7 @@ For images, download the matching encoder and add it to the same command:
 
 ```sh
 ./download.sh vision
-./sf-ds4-1flash -m gguf/DeepSeek-V4.1-Flash-1017-IQ2_XXS-Q2_K-imatrix.gguf \
+./sf-ds4-1flash -m gguf/DeepSeek-V4.1-Flash-1214-IQ2_XXS-Q2_K-imatrix.gguf \
   --ssd-streaming --vision gguf/DeepSeek-V4.1-Flash-Vision.gguf
 ```
 

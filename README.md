@@ -313,7 +313,7 @@ columns. The CSVs are in `speed-bench/readme-20261107-steady`.
 Both together:
 
 ```sh
-DS4_METAL_PREFILL_REPLICA=/Volumes/<drive>/sf-ds4-1flash/DeepSeek-V4.1-Flash-1017-IQ2_XXS-Q2_K-imatrix.gguf \
+DS4_METAL_PREFILL_REPLICA=/Volumes/<drive>/sf-ds4-1flash/DeepSeek-V4.1-Flash-1214-IQ2_XXS-Q2_K-imatrix.gguf \
   ./sf-ds4-1flash-server --ssd-streaming --ctx 32768 \
   --kv-disk-dir /Volumes/<drive>/sf-ds4-1flash/kv --kv-disk-space-mb 4096
 ```
@@ -347,7 +347,7 @@ machine, with `fanboost` running, macOS at thermal pressure Nominal and
 nothing else running.
 
 ```sh
-DS4_METAL_PREFILL_REPLICA=/Volumes/<drive>/sf-ds4-1flash/DeepSeek-V4.1-Flash-1017-IQ2_XXS-Q2_K-imatrix.gguf \
+DS4_METAL_PREFILL_REPLICA=/Volumes/<drive>/sf-ds4-1flash/DeepSeek-V4.1-Flash-1214-IQ2_XXS-Q2_K-imatrix.gguf \
   ./sf-ds4-1flash-bench -m deepseek-v4.1-flash.gguf \
   --prompt-file speed-bench/promessi_sposi.txt \
   --ssd-streaming --ssd-streaming-cache-experts 80GB --boost \
@@ -477,7 +477,7 @@ and hardware-specific setups:
 | --- | --- |
 | [Metal on Apple Silicon](docs/METAL.md) | `make` |
 
-Download the 1017 release (IQ2_XXS/Q2_K imatrix), the only one offered here:
+Download the 1214 release (IQ2_XXS/Q2_K imatrix), the only one offered here:
 
 ```sh
 ./download.sh main
@@ -603,6 +603,23 @@ derived, and the measurements behind them are in
 `--prefix-file FILE` preloads complete `USER:` / `ASSISTANT:` pairs before
 the live conversation. A turn marker must start a line, roles must alternate,
 and the last turn must be `ASSISTANT:`.
+
+### Perplexity
+
+How surprising is a piece of code to the model? You can try it on DwarfStar
+itself and compare two quantizations of the same model.
+
+```sh
+./sf-ds4-1flash --ssd-streaming --perplexity-file ds4.c -n 1000
+```
+
+DwarfStar reads the first 32 tokens as context. Then, for each of the next
+1,000 tokens, it measures the probability the model gave the token that
+actually comes next in the file. The text is used as is, without any chat
+formatting. `avg_nll` is log perplexity in nats per token and `ppl` is its
+exponential. Lower means the model found the text more predictable.
+Use the same file, tokenizer and number of scored tokens for both runs.
+The prefix and the tokens you score must fit in `--ctx`.
 
 ## Capability Evaluation
 

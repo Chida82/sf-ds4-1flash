@@ -9,7 +9,7 @@ are not a sync base. The base stays in git: the `sync-*` tags and
 
 Last review: 2026-09-26 (full); 2026-10-11 (six PRs, `300`); 2026-10-29
 (pre-sync fixes, branch `sf/upstream-fixes`, named `upstream-fixes` below);
-2026-11-05 (sync to `b3f5018`, every commit in the range: see below)
+2026-11-05 (sync to `b3f5018`, every commit in the range: see below; 2026-12-15 (sync to `9954874`, see below)
 
 ## Outgoing ports
 
@@ -235,6 +235,23 @@ exactly.
 | `4b1b151`, `4f80638` | long-context index (via #1073) | adopt (`690`) | beyond about 32K tokens; exact by construction (`fp contract(off)`), checked there |
 | `a6b50ff`, `262b4a6` | | not reachable | upstream reaches them only through DSpark, which this child does not have |
 | `890898c`, `9fe88cd` | untracked model views by default | measured, not adopted (`710`) | the default of `55b1e75` (model views and narrow copies untracked). Bitwise (two processes), decode neutral, but the +2952-token medium-sweep append took 1% longer with a fixed start state (6 runs each, perf-record, rejected ideas); patch kept in `.claude/worktrees/710-untracked-model-views.patch` |
+
+## Sync `9954874` (2026-12-15)
+
+49 upstream commits (`b3f5018..9954874`). 42 are Qwen4-35B, CUDA, ROCm, Spark or
+agent work and are not reachable here. As in `b3f5018`, the sync keeps
+`main`'s engine files: `279e37a` also changed shared interfaces for Qwen4-35B,
+such as the sampling options struct, and a plain merge would have carried them
+into `ds4.h`, `ds4_eval.c`, `ds4_bench.c` and the tests. The rest:
+
+| Commit | Subject | Verdict | Reason |
+|---|---|---|---|
+| `9954874` | Download DeepSeek V4.1 Flash 1214 for Q2 and MXFP4 | adopt, adapted | `download.sh main` fetches `DeepSeek-V4.1-Flash-1214-IQ2_XXS-Q2_K-imatrix.gguf`; same size and tensor layout as `1017`, new weights. The vision encoder is unchanged (same file in `antirez/deepseek-v4.1-flash-gguf`, and the commit keeps it) |
+| `a1b6169` | Find Metal shaders beside the executable | adopt | binaries run from any directory (sfctl, a copied kit); the comment drops the `ds4-agent` reason |
+| `7210626`, `973255f` | perplexity scorer help and partial-input warning | adopt | CLI text and one warning; the README example runs this child's binary |
+| `a49e644` | Encode low V4.1 reasoning effort as level 50 | not reachable | `610` maps `low` to level 25 and no frontend produces `DS4_THINK_LOW` |
+| `3df94e1` | overlap V4.1 Q2 demand reads with the shared expert | already here | `132`/`210`: the router batch is committed alone and the shared expert runs on the GPU while the CPU reads the ids and starts the misses. The commit also depends on `a646358`'s `forecast_enabled` |
+| `a646358` | read ahead for V4.1 experts during disk-bound decode | candidate, not ported | the next layer's router on the GPU, then `F_RDADVISE` for up to four cold guesses, gated by recent physical reads. The CPU and int8 guesses of `145`/`170` lost 2.1% and 0.7% (rejected ideas), but a GPU guess costs less. About 180 lines on decode code this child restructured (`30`, `145`): a port with its own A/B |
 
 ## PRs
 

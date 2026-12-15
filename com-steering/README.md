@@ -48,7 +48,7 @@ over-refusal of these directions is an open measurement, not a claimed result.
 
 | | |
 |---|---|
-| Model | DeepSeek V4.1 Flash, `1017` checkpoint, IQ2_XXS-Q2_K-imatrix |
+| Model | DeepSeek V4.1 Flash, `1017` checkpoint, IQ2_XXS-Q2_K-imatrix. The default model is now `1214`, on which the profile loads but has not been measured: its directions come from `1017` weights |
 | Site | `v41_attn_input_weighted_fold_post_engram`, revision 2 |
 | Slot 1 | `v41-q0dwarf-equi` at scale 7, **both** phases |
 | Slot 2 | `v41-mrfk-q1` at scale 7, **think** phase only |

@@ -4,7 +4,7 @@
 # this script creates under gguf/ is a symlink into the cache (SPEC.md §C).
 #
 #   ./download.sh            list the components
-#   ./download.sh main       the main model (1017 release), and the default -m target
+#   ./download.sh main       the main model (1214 release), and the default -m target
 #   ./download.sh vision     the vision encoder, for --vision FILE
 set -eu
 
@@ -16,8 +16,8 @@ usage() {
     cat <<EOF
 Components of $REPO:
 
-  main     DeepSeek-V4.1-Flash-1017-IQ2_XXS-Q2_K-imatrix.gguf
-           main model, 1017 release (default for -m)
+  main     DeepSeek-V4.1-Flash-1214-IQ2_XXS-Q2_K-imatrix.gguf
+           main model, 1214 release (default for -m)
   vision   DeepSeek-V4.1-Flash-Vision.gguf   vision encoder, pass with --vision
 
   ./download.sh main
@@ -41,7 +41,7 @@ if [ $# -eq 0 ]; then
 fi
 
 case "$1" in
-    main)   FILE="DeepSeek-V4.1-Flash-1017-IQ2_XXS-Q2_K-imatrix.gguf"; LINK_DEFAULT=1 ;;
+    main)   FILE="DeepSeek-V4.1-Flash-1214-IQ2_XXS-Q2_K-imatrix.gguf"; LINK_DEFAULT=1 ;;
     vision) FILE="DeepSeek-V4.1-Flash-Vision.gguf"; LINK_DEFAULT=0 ;;
     -h|--help|help) usage; exit 0 ;;
     *)
