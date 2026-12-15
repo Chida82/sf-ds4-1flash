@@ -1948,6 +1948,86 @@ static double wired_gib(void) {
 
 enum { REOPEN_CYCLES = 3, REOPEN_PREFIX = 256, REOPEN_STEPS = 16 };
 
+/* sf: 850 a partial tile after 8192 or more rows in the same SSD pass is
+ * bitwise the two-pass schedule: state and logits after a cold prompt (10000:
+ * 8192 + 1808), after an append that crosses into the next tile (+2500), and
+ * through 16 decode steps. */
+static bool schedule_compare(ds4_session *a, ds4_session *b, const char *what) {
+    ds41_state_span sa[64], sb[64];
+    const uint32_t n = ds41_state_spans(&a->ds41_graph, a->ds41_graph.pos, sa);
+    if (n != ds41_state_spans(&b->ds41_graph, b->ds41_graph.pos, sb) ||
+        a->ds41_graph.pos != b->ds41_graph.pos) {
+        fprintf(stderr, "schedule switch: %s: position or span count differs\n", what);
+        return false;
+    }
+    for (uint32_t j = 0; j < n; j++) {
+        if (sa[j].bytes != sb[j].bytes ||
+            memcmp(ds4_gpu_tensor_contents(sa[j].tensor), ds4_gpu_tensor_contents(sb[j].tensor),
+                   (size_t)sa[j].bytes)) {
+            fprintf(stderr, "schedule switch: %s: state span %u differs\n", what, j);
+            return false;
+        }
+    }
+    if (memcmp(a->logits, b->logits, DS4_N_VOCAB * sizeof(float))) {
+        fprintf(stderr, "schedule switch: %s: logits differ\n", what);
+        return false;
+    }
+    return true;
+}
+
+/* Two sessions sync the same frontiers, the control with the switch set,
+ * then decode 16 tokens; state and logits must match bit for bit. */
+static int check_schedule_switch(const char *path, const char *prompt_path, const char *sw,
+                                 const uint32_t *frontiers, size_t n_frontiers, const char *label) {
+    ds4_engine *engine = NULL;
+    ds4_session *control = NULL, *candidate = NULL;
+    ds4_tokens tokens = {0};
+    char *prompt = NULL, err[256] = "";
+    size_t prompt_bytes;
+    int rc = 1;
+    const uint32_t last = frontiers[n_frontiers - 1];
+    ds4_engine_options opt = {.model_path = path, .backend = DS4_BACKEND_METAL,
+        .context_size = 32768, .power_percent = 100, .ssd_streaming = true,
+        .ssd_streaming_cache_bytes = UINT64_C(32) << 30};
+    REQUIRE(read_text_file(prompt_path, &prompt, &prompt_bytes));
+    REQUIRE(ds4_engine_open(&engine, &opt) == 0);
+    ds4_tokenize_text(engine, prompt, &tokens);
+    REQUIRE(tokens.len > (int)last + 16);
+    REQUIRE(ds4_session_create(&control, engine, 32768) == 0);
+    REQUIRE(ds4_session_create(&candidate, engine, 32768) == 0);
+    for (size_t i = 0; i < n_frontiers; i++) {
+        ds4_tokens input = {.v = tokens.v, .len = (int)frontiers[i], .cap = (int)frontiers[i]};
+        double t0 = now_sec();
+        setenv(sw, "1", 1);
+        REQUIRE(ds4_session_sync(control, &input, err, sizeof(err)) == 0);
+        unsetenv(sw);
+        const double two = now_sec() - t0;
+        t0 = now_sec();
+        REQUIRE(ds4_session_sync(candidate, &input, err, sizeof(err)) == 0);
+        const double one = now_sec() - t0;
+        char what[64];
+        snprintf(what, sizeof(what), "frontier %u", frontiers[i]);
+        if (!schedule_compare(control, candidate, what)) goto done;
+        fprintf(stderr, "V4.1 %s: %s exact state/logits, %.1f -> %.1f s PASS\n", label, what, two, one);
+    }
+    for (int step = 0; step < 16; step++) {
+        const int token = tokens.v[last + step];
+        REQUIRE(ds4_session_eval(control, token, err, sizeof(err)) == 0);
+        REQUIRE(ds4_session_eval(candidate, token, err, sizeof(err)) == 0);
+        if (!schedule_compare(control, candidate, "decode")) goto done;
+    }
+    fprintf(stderr, "V4.1 %s: 16 decode steps exact PASS\n", label);
+    rc = 0;
+done:
+    if (err[0]) fprintf(stderr, "%s\n", err);
+    ds4_session_free(control);
+    ds4_session_free(candidate);
+    ds4_tokens_free(&tokens);
+    ds4_engine_close(engine);
+    free(prompt);
+    return rc;
+}
+
 /* sf: 795 three engines in turn, 16 GiB cache each: no cycle wires more
  * than the first (a close that kept its cache would add 8.4 GiB per cycle),
  * the machine is back to its start within 5 s of the last close, and every
@@ -2908,6 +2988,11 @@ int main(int argc, char **argv) {
         return check_prefill_alias_fallback(argv[1], argv[3]);
     if (argc == 4 && !strcmp(argv[2], "--chunk-prefill"))
         return check_wide_prefill(argv[1], argv[3], false, false, "DS4_METAL_DISABLE_V41_WIDE_CHUNK");
+    if (argc == 4 && !strcmp(argv[2], "--last-tile-pass")) {
+        static const uint32_t f[] = {10000, 12500}; /* 8192 + 1808; +2500 crosses a tile */
+        return check_schedule_switch(argv[1], argv[3], "DS4_METAL_DISABLE_V41_LAST_TILE_PASS", f, 2,
+                                     "last tile pass");
+    }
     if (argc == 4 && !strcmp(argv[2], "--engine-reopen"))
         return check_engine_reopen(argv[1], argv[3]);
     if (argc == 5 && !strcmp(argv[2], "--steering-session"))
@@ -2952,7 +3037,7 @@ int main(int argc, char **argv) {
                         "--prefill-alias-fallback PROMPT_FILE | "
                         "--sweep-partitions PROMPT_FILE | "
                         "--deferred-decoder PROMPT_FILE | "
-                        "--engine-reopen PROMPT_FILE | --decoder-suffix PROMPT_FILE | --decoder-suffix-medium PROMPT_FILE | --decode-switch PROMPT_FILE SWITCH | --session-accounting | --memory-plan | "
+                        "--last-tile-pass PROMPT_FILE | --engine-reopen PROMPT_FILE | --decoder-suffix PROMPT_FILE | --decoder-suffix-medium PROMPT_FILE | --decode-switch PROMPT_FILE SWITCH | --session-accounting | --memory-plan | "
                         "RENDERED_PROMPT [GENERATE])\n", argv[0]);
         return 2;
     }

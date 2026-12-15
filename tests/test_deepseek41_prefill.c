@@ -56,6 +56,8 @@ static int check_dispatch(void) {
             for (size_t i = 0; i < sizeof(remaining) / sizeof(*remaining); i++) {
                 uint32_t expected = cold[i];
                 if (upstream && warm && cache == half && remaining[i] < 1024) expected = 1;
+                /* 850: a partial tile after 8192 rows rides the same pass */
+                if (remaining[i] == 16383 || remaining[i] == 32767) expected = remaining[i];
                 if (ds41_prefill_count(&g, remaining[i]) != expected)
                     fprintf(stderr, "dispatch cache=%u configured=%u warm=%u remaining=%u expected=%u actual=%u\n",
                         cache, ds4_gpu_stream_expert_cache_configured_count(), warm,
@@ -72,6 +74,19 @@ static int check_dispatch(void) {
     CHECK(ds41_prefill_count(&g, 2304) == 2304);
     CHECK(ds41_prefill_count(&g, 3241) == 3241);
     CHECK(ds41_prefill_count(&g, 5000) == 5000);
+    /* 850: the tail after 8192 rows joins the pass from the minimum (256 here,
+     * 1024 with upstream's warm rule); the switch restores two passes. */
+    CHECK(ds41_prefill_count(&g, 8192 + 255) == 8192);
+    CHECK(ds41_prefill_count(&g, 8192 + 256) == 8448);
+    CHECK(ds41_prefill_count(&g, 10000) == 10000);
+    CHECK(ds41_prefill_count(&g, 32768 + 1024) == 32768);
+    CHECK(setenv("DS4_METAL_V41_WARM_APPEND_MIN", "1024", 1) == 0);
+    CHECK(ds41_prefill_count(&g, 8192 + 1023) == 8192);
+    CHECK(ds41_prefill_count(&g, 8192 + 1024) == 9216);
+    CHECK(unsetenv("DS4_METAL_V41_WARM_APPEND_MIN") == 0);
+    CHECK(setenv("DS4_METAL_DISABLE_V41_LAST_TILE_PASS", "1", 1) == 0);
+    CHECK(ds41_prefill_count(&g, 10000) == 8192);
+    CHECK(unsetenv("DS4_METAL_DISABLE_V41_LAST_TILE_PASS") == 0);
     CHECK(setenv("DS4_METAL_DISABLE_V41_MEDIUM_SWEEP", "1", 1) == 0);
     CHECK(ds41_prefill_count(&g, 2304) == 2048);
     /* The 904-row tail meets the short sweep's 256-row warm minimum; under

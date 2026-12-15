@@ -191,7 +191,13 @@ remainder whose final tile has at least 256 rows is one sweep, so a 5000-token
 prompt or a +2500 append no longer ends in a token-major tail
 (`DS4_METAL_DISABLE_V41_MEDIUM_SWEEP=1` restores it, with the warm minimum
 at 1024: at 256 the short sweep below merges a 3072-8191-token remainder
-anyway). Since
+anyway). Since `850` (upstream `4dd489e`), a remainder of 8192 rows or more
+whose last partial tile reaches the warm minimum runs that tile in the same
+SSD pass, with the matrix partitions and decoder-suffix bounds a second pass
+would have used, so the output is bitwise the two-pass schedule's: a cold
+10000-token prompt went from 27.2 to 22.8 s (harness medians, perf-record
+"850"). `DS4_METAL_DISABLE_V41_LAST_TILE_PASS=1` restores two passes; `make
+test-deepseek41-last-tile-pass` compares them. Since
 `60-prefill-sweeps`:
 - a 3072-8191-token remainder runs as one wide sweep when its last partial
   tile is one the plain schedule would batch anyway (0 rows, or at least the

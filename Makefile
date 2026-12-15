@@ -47,6 +47,7 @@ help:
 	@echo "  make test-deepseek41-metal  Run the DeepSeek V4.1 Metal kernel tests"
 	@echo "  make test-deepseek41-decode-switch SWITCH=VAR  Decode bitwise with and without a switch"
 	@echo "  make test-deepseek41-steering-session  Steering off with a profile loaded == no profile, bitwise"
+	@echo "  make test-deepseek41-last-tile-pass  Partial tile after 8192 rows in the same SSD pass == two passes"
 	@echo "  make test-deepseek41-engine-reopen  Close gives back wired memory: three engines in turn"
 	@echo "  make test-engram         Run the Engram store tests"
 	@echo "  make clean        Remove build outputs"
@@ -180,6 +181,11 @@ SWITCH ?= DS4_METAL_DISABLE_V41_DECODE_FLUSH
 .PHONY: test-deepseek41-steering-session
 test-deepseek41-steering-session: tests/test_deepseek41_graph
 	./tests/test_deepseek41_graph deepseek-v4.1-flash.gguf --steering-session sf-ds4-1flash-candor speed-bench/promessi_sposi.txt
+
+# sf: 850 a partial tile after 8192 rows in the same SSD pass == two passes, bitwise.
+.PHONY: test-deepseek41-last-tile-pass
+test-deepseek41-last-tile-pass: tests/test_deepseek41_graph
+	./tests/test_deepseek41_graph deepseek-v4.1-flash.gguf --last-tile-pass speed-bench/promessi_sposi.txt
 
 # sf: 795 three engines opened and closed in turn: close gives back what the
 # engine wired (16 GiB cache each), and every cycle decodes the same logits.

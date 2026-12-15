@@ -243,6 +243,7 @@ DS4_ENV(DS4_METAL_DISABLE_V41_ROUTER_MM, disable, unset, "Turns off the mul_mm p
 DS4_ENV(DS4_METAL_DISABLE_V41_ROUTER_ONE, disable, unset, "Turns off the one-dispatch V4.1 expert selection (router_one)")
 DS4_ENV(DS4_METAL_DISABLE_V41_SCORE_ROWS4, disable, unset, "V4.1 decode indexer: score one row per threadgroup instead of four rows per SIMD group (bitwise A/B)")
 DS4_ENV(DS4_METAL_DISABLE_V41_SESSION_BATCH, disable, unset, "Turns off batching decode of several resident V4.1 sessions into one pass")
+DS4_ENV(DS4_METAL_DISABLE_V41_LAST_TILE_PASS, disable, unset, "V4.1 SSD prefill: a partial tile after 8192 or more rows runs as a second sweep instead of in the same pass (850)")
 DS4_ENV(DS4_METAL_DISABLE_V41_MEDIUM_SWEEP, disable, unset, "V4.1 SSD prefill: a 2049-8191-token remainder whose final tile has 256-2047 rows runs as two sweeps (or a sweep and a token-major tail) instead of one (upstream 5382eac)")
 DS4_ENV(DS4_METAL_DISABLE_V41_SHORT_SWEEP, disable, unset, "Restores the plain V4.1 prefill schedule: no single wide sweep for 3072-8191-token remainders")
 DS4_ENV(DS4_METAL_DISABLE_V41_SPLIT_REDUCE, disable, unset, "V4.1 decode: the 32-lane Engram gate kernel instead of its 256-thread variant (same bits, upstream e99dc21)")

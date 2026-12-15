@@ -24733,6 +24733,13 @@ static uint32_t ds41_prefill_count(const ds41_gpu_graph *g, uint32_t remaining) 
         !getenv("DS4_METAL_DISABLE_V41_MEDIUM_SWEEP") &&
         !getenv("DS4_METAL_DISABLE_V41_WIDE_PREFILL")) return remaining;
     const bool wide = g->carry_cap && !getenv("DS4_METAL_DISABLE_V41_WIDE_PREFILL");
+    /* sf: 850 (upstream 4dd489e) a partial tile after 8192 or more rows rides
+     * the same SSD pass, with the partitions a second pass would have used;
+     * tails under the minimum keep their token-major path. */
+    if (wide && g->streaming && g->tp_world == 1 && g->prefill_cap >= 2048u &&
+        remaining >= 8192u && remaining <= g->carry_cap && remaining % 2048u >= minimum &&
+        !g->image_count && !getenv("DS4_METAL_DISABLE_V41_LAST_TILE_PASS"))
+        return remaining;
     /* A short sweep keeps its final partial tile instead of a second sweep,
      * only where the next call would batch the same rows anyway. */
     const uint32_t tail = remaining % 2048u;
@@ -25447,7 +25454,14 @@ static bool ds41_graph_prefill_sweep(ds41_gpu_graph *g, const ds4_model *m,
                               ds4_session_progress_fn progress, void *progress_ud,
                               int total, ds4_session_cancel_fn cancel, void *cancel_ud,
                               bool encoder_only, bool resume_encoder) {
-    const uint32_t encoder_chunk = ds41_encoder_chunk_cap(g, total_count);
+    /* sf: 850 (upstream 4dd489e) a wide SSD sweep may carry one partial tile
+     * past its whole tiles: prune the decoder and size the partitions on that
+     * prefix, then run the tile on each layer while its experts are bound, so
+     * the arithmetic is that of two passes. */
+    uint32_t prefix = total_count;
+    if (g->streaming && !g->encoder_resident && total_count >= 8192u)
+        prefix -= prefix % 2048u;
+    const uint32_t encoder_chunk = ds41_encoder_chunk_cap(g, prefix);
     const bool wide = total_count > encoder_chunk;
     if ((!g->valid && !resume_encoder) || !total_count || (wide && total_count > g->carry_cap) || total_count > g->ctx - g->pos || !ds41_tp_batch_enabled(g))
         return false;
@@ -25542,10 +25556,10 @@ static bool ds41_graph_prefill_sweep(ds41_gpu_graph *g, const ds4_model *m,
         if (ok && decoder_suffix && il >= 20u) {
             if (il == 20u)
                 ok = ds41_decoder_prepare(g, m, &w->layer[il], il, initial_start,
-                    0, total_count, true, batch_hc, batch_attention, cancel, cancel_ud);
+                    0, prefix, true, batch_hc, batch_attention, cancel, cancel_ud);
             /* sf-ablate(specdec): upstream's 128 extra DSpark capture rows dropped; no drafter reads them here */
             const uint32_t needed = 1u + (DS4_N_LAYER - 1u - il) * 127u;
-            first = total_count - needed;
+            first = prefix - needed;
             /* short sweeps prune whole tiles and warm a complete one, keeping
              * the partitions the plain schedule would have used */
             const bool short_sweep = total_count < 8192u &&
@@ -25558,9 +25572,10 @@ static bool ds41_graph_prefill_sweep(ds41_gpu_graph *g, const ds4_model *m,
         /* Keep the decoder suffix's established matrix partitions; unlike
          * the encoder, its shrinking tail is not aligned to large tiles. */
         const uint32_t chunk = wide && il >= 20u && encoder_chunk > 2048u ? 2048u : encoder_chunk;
-        for (uint32_t off = first; ok && off < total_count; off += chunk) {
+        for (uint32_t off = first; ok && off < total_count;) {
             if (cancel && cancel(cancel_ud)) { ok = false; break; }
-            const uint32_t count = total_count - off < chunk ? total_count - off : chunk;
+            const uint32_t end = off < prefix ? prefix : total_count;
+            const uint32_t count = end - off < chunk ? end - off : chunk;
             const uint32_t start = initial_start + off;
             g->pos = start;
             ds41_prefill_row active = {0};
@@ -25744,6 +25759,7 @@ static bool ds41_graph_prefill_sweep(ds41_gpu_graph *g, const ds4_model *m,
                 row.residual = g->rows_view[count - 1u].residual;
                 row.pre = g->rows_view[count - 1u].ffn_split;
             }
+            off += count;
         }
     }
     if (!ds41_engram_prefetch_join(&engram_prefetch, !ok)) ok = false;
