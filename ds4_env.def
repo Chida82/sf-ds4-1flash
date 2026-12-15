@@ -241,6 +241,7 @@ DS4_ENV(DS4_METAL_DISABLE_V41_ROUTER_BATCH, disable, unset, "Turns off the batch
 DS4_ENV(DS4_METAL_DISABLE_V41_ROUTER_BF16, disable, unset, "V4.1 decode: read the F32 router instead of its exact BF16 copy")
 DS4_ENV(DS4_METAL_DISABLE_V41_ROUTER_MM, disable, unset, "Turns off the mul_mm path of the batched V4.1 router for 256 or more tokens")
 DS4_ENV(DS4_METAL_DISABLE_V41_ROUTER_ONE, disable, unset, "Turns off the one-dispatch V4.1 expert selection (router_one)")
+DS4_ENV(DS4_METAL_DISABLE_V41_ROW_TAIL, disable, unset, "V4.1 SSD prefill: a 32-255-row tail after whole tiles runs token by token after the sweep instead of inside it (840)")
 DS4_ENV(DS4_METAL_DISABLE_V41_SCORE_ROWS4, disable, unset, "V4.1 decode indexer: score one row per threadgroup instead of four rows per SIMD group (bitwise A/B)")
 DS4_ENV(DS4_METAL_DISABLE_V41_SESSION_BATCH, disable, unset, "Turns off batching decode of several resident V4.1 sessions into one pass")
 DS4_ENV(DS4_METAL_DISABLE_V41_LAST_TILE_PASS, disable, unset, "V4.1 SSD prefill: a partial tile after 8192 or more rows runs as a second sweep instead of in the same pass (850)")

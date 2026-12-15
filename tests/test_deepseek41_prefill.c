@@ -70,13 +70,13 @@ static int check_dispatch(void) {
     /* A medium append (2048 < n < 8192, final tile of at least 256 rows) is
      * one sweep, also where its tail would otherwise go token-major. */
     CHECK(g.pos &&ds4_gpu_stream_expert_cache_configured_count() >= half);
-    CHECK(ds41_prefill_count(&g, 2303) == 2048);
+    CHECK(ds41_prefill_count(&g, 2303) == 2303); /* 840: a 255-row tail joins the pass */
     CHECK(ds41_prefill_count(&g, 2304) == 2304);
     CHECK(ds41_prefill_count(&g, 3241) == 3241);
     CHECK(ds41_prefill_count(&g, 5000) == 5000);
     /* 850: the tail after 8192 rows joins the pass from the minimum (256 here,
      * 1024 with upstream's warm rule); the switch restores two passes. */
-    CHECK(ds41_prefill_count(&g, 8192 + 255) == 8192);
+    CHECK(ds41_prefill_count(&g, 8192 + 255) == 8447); /* 840: row tail */
     CHECK(ds41_prefill_count(&g, 8192 + 256) == 8448);
     CHECK(ds41_prefill_count(&g, 10000) == 10000);
     CHECK(ds41_prefill_count(&g, 32768 + 1024) == 32768);
@@ -84,6 +84,14 @@ static int check_dispatch(void) {
     CHECK(ds41_prefill_count(&g, 8192 + 1023) == 8192);
     CHECK(ds41_prefill_count(&g, 8192 + 1024) == 9216);
     CHECK(unsetenv("DS4_METAL_V41_WARM_APPEND_MIN") == 0);
+    /* 840: a 32-255-row tail after whole tiles runs inside the sweep, cold
+     * and warm; under 32 rows, or with the switch, it stays token-major. */
+    CHECK(ds41_prefill_count(&g, 2048 + 252) == 2300);
+    CHECK(ds41_prefill_count(&g, 4096 + 128) == 4224);
+    CHECK(ds41_prefill_count(&g, 2048 + 31) == 2048);
+    CHECK(setenv("DS4_METAL_DISABLE_V41_ROW_TAIL", "1", 1) == 0);
+    CHECK(ds41_prefill_count(&g, 2048 + 252) == 2048);
+    CHECK(unsetenv("DS4_METAL_DISABLE_V41_ROW_TAIL") == 0);
     CHECK(setenv("DS4_METAL_DISABLE_V41_LAST_TILE_PASS", "1", 1) == 0);
     CHECK(ds41_prefill_count(&g, 10000) == 8192);
     CHECK(unsetenv("DS4_METAL_DISABLE_V41_LAST_TILE_PASS") == 0);

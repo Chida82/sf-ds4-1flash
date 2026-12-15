@@ -24699,6 +24699,17 @@ static bool ds41_tp_batch_enabled(const ds41_gpu_graph *g) {
         !getenv("DS4_METAL_DISABLE_V41_BATCH_HC"));
 }
 
+/* sf: 840 (upstream 5cbfdf9) a 32-255-row remainder after whole tiles runs
+ * with the single-token kernels inside the same SSD pass, while each layer is
+ * still loaded; the carry buffer must hold the whole sweep. */
+static bool ds41_stream_row_tail(const ds41_gpu_graph *g, uint32_t n) {
+    const uint32_t tail = n % 2048u;
+    return tail >= 32u && tail < 256u && n > 2048u && n <= g->carry_cap && g->prefill_cap >= 2048u &&
+        g->streaming && g->tp_world == 1 && !g->encoder_resident && !g->quality &&
+        !g->image_count && !getenv("DS4_METAL_DISABLE_V41_WIDE_PREFILL") &&
+        !getenv("DS4_METAL_DISABLE_V41_MEDIUM_SWEEP") && !getenv("DS4_METAL_DISABLE_V41_ROW_TAIL");
+}
+
 static uint32_t ds41_prefill_count(const ds41_gpu_graph *g, uint32_t remaining) {
     /* TP batches use the bulk protocol; row-gate ablations stay token-major. */
     if (!ds41_tp_batch_enabled(g) || getenv("DS4_METAL_DISABLE_V41_LAYER_PREFILL")) return 1;
@@ -24723,6 +24734,7 @@ static uint32_t ds41_prefill_count(const ds41_gpu_graph *g, uint32_t remaining) 
         if (rows >= 1 && rows <= 2048) warm_minimum = (uint32_t)rows;
     }
 #endif
+    if (ds41_tp_batch_enabled(g) && ds41_stream_row_tail(g, remaining)) return remaining;
     if (g->pos) minimum = warm_minimum;
     if (remaining < minimum) return 1;
     /* Keep a medium SSD append in one layer sweep without changing its
@@ -25459,7 +25471,8 @@ static bool ds41_graph_prefill_sweep(ds41_gpu_graph *g, const ds4_model *m,
      * prefix, then run the tile on each layer while its experts are bound, so
      * the arithmetic is that of two passes. */
     uint32_t prefix = total_count;
-    if (g->streaming && !g->encoder_resident && total_count >= 8192u)
+    if (g->streaming && !g->encoder_resident &&
+        (total_count >= 8192u || ds41_stream_row_tail(g, total_count)))
         prefix -= prefix % 2048u;
     const uint32_t encoder_chunk = ds41_encoder_chunk_cap(g, prefix);
     const bool wide = total_count > encoder_chunk;
@@ -25467,10 +25480,10 @@ static bool ds41_graph_prefill_sweep(ds41_gpu_graph *g, const ds4_model *m,
         return false;
     const bool profile = getenv("DS4_METAL_GRAPH_PREFILL_PROFILE") != NULL;
     const bool stage_profile = getenv("DS4_METAL_V41_STAGE_PROFILE") != NULL;
-    const bool batch_moe = !getenv("DS4_METAL_DISABLE_V41_BATCH_MOE");
-    const bool batch_attention = !getenv("DS4_METAL_DISABLE_V41_BATCH_ATTN");
-    const bool batch_core = batch_attention && !getenv("DS4_METAL_DISABLE_V41_BATCH_CORE");
-    const bool batch_hc = batch_attention && batch_moe &&
+    const bool allow_batch_moe = !getenv("DS4_METAL_DISABLE_V41_BATCH_MOE");
+    const bool allow_batch_attention = !getenv("DS4_METAL_DISABLE_V41_BATCH_ATTN");
+    const bool allow_batch_core = allow_batch_attention && !getenv("DS4_METAL_DISABLE_V41_BATCH_CORE");
+    const bool allow_batch_hc = allow_batch_attention && allow_batch_moe &&
         !getenv("DS4_METAL_DISABLE_V41_BATCH_HC");
     /* Layer 20 keeps 1 + (n_layer - 21) * 127 rows and replays the 127 before them. */
     const uint32_t suffix_rows = 1u + (DS4_N_LAYER - 20u) * 127u;
@@ -25497,7 +25510,7 @@ static bool ds41_graph_prefill_sweep(ds41_gpu_graph *g, const ds4_model *m,
         ds41_engram_prefetch_start(&engram_prefetch, g, 0, total_count);
     ds41_prefill_expert_slot expert_slots[2] = {0};
     const bool explicit_experts = ds41_prefill_expert_sweep_supported(total_count,
-        batch_hc, batch_core, encoder_only, resume_encoder) &&
+        allow_batch_hc, allow_batch_core, encoder_only, resume_encoder) &&
         ds41_prefill_expert_buffers_init(g, m, w, expert_slots);
     bool ok = !g->streaming || (explicit_experts ? metal_graph_stream_map_decode_static_all(m, w) :
                                                   metal_graph_stream_map_token(m, w));
@@ -25516,7 +25529,7 @@ static bool ds41_graph_prefill_sweep(ds41_gpu_graph *g, const ds4_model *m,
              * the last sweep rebuilds its exact 2541-token dependency suffix. */
             if (g->streaming) ok = metal_graph_stream_map_layer_decode(m, w, il);
             if (ok) ok = ds41_decoder_prepare(g, m, &w->layer[il], il, initial_start,
-                0, total_count, true, batch_hc, batch_attention, cancel, cancel_ud);
+                0, total_count, true, allow_batch_hc, allow_batch_attention, cancel, cancel_ud);
             break;
         }
         /* Layer 1 no longer reads the prefix buffer. Fill it for layer 14
@@ -25556,7 +25569,7 @@ static bool ds41_graph_prefill_sweep(ds41_gpu_graph *g, const ds4_model *m,
         if (ok && decoder_suffix && il >= 20u) {
             if (il == 20u)
                 ok = ds41_decoder_prepare(g, m, &w->layer[il], il, initial_start,
-                    0, prefix, true, batch_hc, batch_attention, cancel, cancel_ud);
+                    0, prefix, true, allow_batch_hc, allow_batch_attention, cancel, cancel_ud);
             /* sf-ablate(specdec): upstream's 128 extra DSpark capture rows dropped; no drafter reads them here */
             const uint32_t needed = 1u + (DS4_N_LAYER - 1u - il) * 127u;
             first = prefix - needed;
@@ -25567,7 +25580,7 @@ static bool ds41_graph_prefill_sweep(ds41_gpu_graph *g, const ds4_model *m,
             if (short_sweep) first -= first % 2048u;
             const uint32_t warm = short_sweep ? 128u : 127u;
             if (ok && first) ok = ds41_decoder_prepare(g, m, &w->layer[il], il, initial_start,
-                first - warm, warm, false, batch_hc, batch_attention, cancel, cancel_ud);
+                first - warm, warm, false, allow_batch_hc, allow_batch_attention, cancel, cancel_ud);
         }
         /* Keep the decoder suffix's established matrix partitions; unlike
          * the encoder, its shrinking tail is not aligned to large tiles. */
@@ -25576,6 +25589,13 @@ static bool ds41_graph_prefill_sweep(ds41_gpu_graph *g, const ds4_model *m,
             if (cancel && cancel(cancel_ud)) { ok = false; break; }
             const uint32_t end = off < prefix ? prefix : total_count;
             const uint32_t count = end - off < chunk ? end - off : chunk;
+            /* sf: 840 (upstream 5cbfdf9) a tail under 256 rows keeps the
+             * single-token kernels it ran with as a separate decode-rate pass. */
+            const bool scalar = off >= prefix && count < 256u;
+            const bool batch_moe = allow_batch_moe && !scalar;
+            const bool batch_attention = allow_batch_attention && !scalar;
+            const bool batch_core = allow_batch_core && !scalar;
+            const bool batch_hc = allow_batch_hc && !scalar;
             const uint32_t start = initial_start + off;
             g->pos = start;
             ds41_prefill_row active = {0};
@@ -25734,7 +25754,10 @@ static bool ds41_graph_prefill_sweep(ds41_gpu_graph *g, const ds4_model *m,
             if (ds4_gpu_commands_active() && !ds4_gpu_end_commands()) ok = false;
             if (g->tp_world == 2 && ds4_gpu_tp_failed()) ok = false;
             const double t_done = profile ? now_sec() : 0;
-            if (ok && !encoder_only && off + count == total_count)
+            /* A scalar tail alone would seed a fraction of the decode cache:
+             * seed from the last full tile too. */
+            const bool before_scalar = off + count == prefix && total_count - prefix < 256u;
+            if (ok && !encoder_only && (off + count == total_count || before_scalar))
                 ok = ds41_prefill_seed(g, m, &w->layer[il], il, count);
             if (engram_prefetched && ds41_engram_layer(il) && off + count == total_count &&
                 !ds41_engram_prefetch_join(&engram_prefetch, !ok)) ok = false;

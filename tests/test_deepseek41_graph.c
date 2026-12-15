@@ -1949,9 +1949,8 @@ static double wired_gib(void) {
 enum { REOPEN_CYCLES = 3, REOPEN_PREFIX = 256, REOPEN_STEPS = 16 };
 
 /* sf: 850 a partial tile after 8192 or more rows in the same SSD pass is
- * bitwise the two-pass schedule: state and logits after a cold prompt (10000:
- * 8192 + 1808), after an append that crosses into the next tile (+2500), and
- * through 16 decode steps. */
+ * bitwise the two-pass schedule (850), and so is a 32-255-row tail run with
+ * single-token kernels inside the sweep (840). */
 static bool schedule_compare(ds4_session *a, ds4_session *b, const char *what) {
     ds41_state_span sa[64], sb[64];
     const uint32_t n = ds41_state_spans(&a->ds41_graph, a->ds41_graph.pos, sa);
@@ -2993,6 +2992,10 @@ int main(int argc, char **argv) {
         return check_schedule_switch(argv[1], argv[3], "DS4_METAL_DISABLE_V41_LAST_TILE_PASS", f, 2,
                                      "last tile pass");
     }
+    if (argc == 4 && !strcmp(argv[2], "--row-tail")) {
+        static const uint32_t f[] = {2300, 6524}; /* 2048 + 252 cold; +4224 = 4096 + 128 */
+        return check_schedule_switch(argv[1], argv[3], "DS4_METAL_DISABLE_V41_ROW_TAIL", f, 2, "row tail");
+    }
     if (argc == 4 && !strcmp(argv[2], "--engine-reopen"))
         return check_engine_reopen(argv[1], argv[3]);
     if (argc == 5 && !strcmp(argv[2], "--steering-session"))
@@ -3037,7 +3040,7 @@ int main(int argc, char **argv) {
                         "--prefill-alias-fallback PROMPT_FILE | "
                         "--sweep-partitions PROMPT_FILE | "
                         "--deferred-decoder PROMPT_FILE | "
-                        "--last-tile-pass PROMPT_FILE | --engine-reopen PROMPT_FILE | --decoder-suffix PROMPT_FILE | --decoder-suffix-medium PROMPT_FILE | --decode-switch PROMPT_FILE SWITCH | --session-accounting | --memory-plan | "
+                        "--last-tile-pass PROMPT_FILE | --row-tail PROMPT_FILE | --engine-reopen PROMPT_FILE | --decoder-suffix PROMPT_FILE | --decoder-suffix-medium PROMPT_FILE | --decode-switch PROMPT_FILE SWITCH | --session-accounting | --memory-plan | "
                         "RENDERED_PROMPT [GENERATE])\n", argv[0]);
         return 2;
     }

@@ -74,13 +74,17 @@ KINDS = {
     'append-medium': {'frontiers': (5000, 7500, 10500), 'gen': 16},
     # a short first prompt, then chat-sized turns under the old 1024-row warm minimum (770)
     'short': {'frontiers': (512, 1024, 1536), 'gen': 16},
+    # a 252-row tail after one 2048-row tile (840): token by token after the sweep, or inside it
+    'tail': {'frontiers': (2300,), 'gen': 16},
+    # a chat turn under the 256-row warm minimum, after a 5000-token prompt (840)
+    'append-small': {'frontiers': (5000, 5150), 'gen': 16},
     'guard-16896': {'frontiers': (16896,), 'gen': 16},
     'guard-decode': {'frontiers': (8192,), 'gen': 2500},
 }
 GROUPS = {
     'cold': [k for k in KINDS if k.startswith('cold-')],
     'guards': [k for k in KINDS if k.startswith('guard-')],
-    'all': [k for k in KINDS if not k.startswith('guard-') and k != 'append-medium'],
+    'all': [k for k in KINDS if not k.startswith('guard-') and k not in ('append-medium', 'tail', 'append-small')],
 }
 # Seconds reserved for each guard's single A, B pair (design D6); measured in task 6.2.
 GUARD_SECONDS = {'guard-16896': 80.0, 'guard-decode': 180.0}
@@ -317,6 +321,10 @@ def metrics(kind, rows):
         for f, n in ((7500, 2500), (10500, 3000)):
             m[f'append +{n}'] = seconds(rows[f])
             m[f'first token {f} ms'] = float(rows[f]['gen_first_ms'])
+    elif kind == 'append-small':
+        m['prefill 5000'] = seconds(rows[5000])
+        m['append +150'] = seconds(rows[5150])
+        m['first token 5150 ms'] = float(rows[5150]['gen_first_ms'])
     elif kind == 'short':
         m['ttft 512'] = seconds(rows[512])
         m['first token 512 ms'] = float(rows[512]['gen_first_ms'])

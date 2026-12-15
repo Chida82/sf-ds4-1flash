@@ -2806,6 +2806,38 @@ timed runs, 29 A and 30 B in A B B A quads:
 
 The ranges do not overlap.
 
+## 840 tails in the same pass (2026-12-16, S1)
+
+Port of upstream `5cbfdf9` on top of `850`. A 32-255-row tail after whole
+tiles (2048 < n <= `carry_cap`) runs inside the SSD pass with the
+single-token kernels: per tile, `scalar = off >= prefix && count < 256`
+turns the batch flags off. The decode cache is seeded from the last whole
+tile as well as from the tail. `make test-deepseek41-row-tail` compares
+state and logits at 2300 (2048 + 252) and after a +4224 append (4096 + 128),
+then 16 decode steps: bitwise (2300: 22.2 -> 12.2 s in the test session).
+
+Harness, A = `850`, B = `840`, `--kinds tail,append-small,short --bitwise
+--cache-policy-change`, 2700 s, 51 valid pairs, tokens and logits identical.
+`tail` and `append-small` are kinds added by this change.
+
+| metric | A | B | gain | 95% CI |
+|---|---:|---:|---:|---|
+| ttft 2300 (s) | 19.1 | 12.6 | +52.0% | +47.1 .. +54.4 |
+| first token 2300 (ms) | 28.9 | 184.4 | -84.3% | -85.6 .. -81.4 |
+| append +150 (s) | 4.50 | 4.37 | +1.0% | -0.7 .. +6.5 |
+| ttft 512 (s) | 11.1 | 11.0 | +0.3% | +0.0 .. +0.6 |
+| append +512 at 512 (s) | 6.33 | 6.29 | +0.4% | +0.0 .. +1.1 |
+| append +512 at 1024 (s) | 6.13 | 6.11 | +0.3% | +0.0 .. +0.5 |
+
+The first token after the prompt pays 155 ms. A tail that used to run
+token by token after the sweep warmed the decode cache (hit rate 0.873); in
+the pass it does not (0.501). On a 2300-token prompt that is 6.5 s saved
+against 0.16 s lost. A 150-token append stays under the 256-row minimum
+and is unchanged, as are the `short` shapes (whole sweeps already).
+S2 (grouped short prompts) and S3 (selective delivery, upstream's 7.3 s
+against 11.0 s here on a cold 512) need upstream's selective layer reads,
+which this child does not have; they stay open.
+
 ## Adding a row
 
 1. `SF_PARITY_FLAGS=--ssd-streaming tools/parity-check.sh sf-ds4-1flash` from

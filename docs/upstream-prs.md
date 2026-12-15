@@ -266,7 +266,7 @@ grouped into the changes that evaluate them against this child (`800`):
 | `cabeccf` | forecast for token-major prompt steps | candidate -> 830 |
 | `bc6d1c6` | lend the prefill reserve to the decode cache | candidate -> 860 |
 | `f45833a` | predict the next layer for short prompts | candidate -> 840 |
-| `5cbfdf9` | 32-255-row tails with single-token kernels while the layer is present | candidate -> 840 |
+| `5cbfdf9` | 32-255-row tails with single-token kernels while the layer is present | adopt -> 840: bitwise, ttft 2300 +52%, first token +155 ms (perf-record, 840) |
 | `977ed6d` | group single-row routes for 96-255 rows | candidate -> 840 |
 | `95dcfa3` | grouped routes from 64 rows | candidate -> 840 |
 | `8844e24` | `ds41_stream_layers_fit` at session creation | candidate -> 840 |

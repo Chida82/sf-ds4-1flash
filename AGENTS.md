@@ -197,7 +197,13 @@ SSD pass, with the matrix partitions and decoder-suffix bounds a second pass
 would have used, so the output is bitwise the two-pass schedule's: a cold
 10000-token prompt went from 27.2 to 22.8 s (harness medians, perf-record
 "850"). `DS4_METAL_DISABLE_V41_LAST_TILE_PASS=1` restores two passes; `make
-test-deepseek41-last-tile-pass` compares them. Since
+test-deepseek41-last-tile-pass` compares them. Since `840` (upstream
+`5cbfdf9`), a 32-255-row tail after whole tiles also rides the pass, with the
+single-token kernels it would have run afterwards, so its arithmetic is
+unchanged. The decode cache is then seeded from the last whole tile too:
+a cold 2300-token prompt went from 19.1 to 12.6 s, and the first generated
+token costs 0.15 s more, since the tail no longer warms the cache
+(`DS4_METAL_DISABLE_V41_ROW_TAIL=1`, `make test-deepseek41-row-tail`). Since
 `60-prefill-sweeps`:
 - a 3072-8191-token remainder runs as one wide sweep when its last partial
   tile is one the plain schedule would batch anyway (0 rows, or at least the
