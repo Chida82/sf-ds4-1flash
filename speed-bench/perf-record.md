@@ -2782,6 +2782,30 @@ Verdicts (design D4):
 The segment start row (A/A on `main`) is not part of this record. Every
 change of the series measures against its own `main` worktree.
 
+## 850 last tile in the same pass (2026-12-16)
+
+Port of upstream `4dd489e`: from 8192 rows, a partial last tile at or above
+the warm minimum rides the same SSD pass instead of a second one. The tile
+keeps the matrix partitions (`ds41_encoder_chunk_cap` on the whole-tile
+prefix) and the decoder-suffix bounds of the two-pass schedule, so the
+output is bitwise identical: `make test-deepseek41-last-tile-pass` compares
+state and logits at 10000 and after a +2500 append, then 16 decode steps
+(10000: 22.5 -> 16.1 s in the test's own cold session).
+
+Harness, A = `main` + docs (`800` tree), B = `850`, `--kinds cold-10000
+--guards guard-16896 --bitwise`, 1800 s budget. Tokens and logits were
+identical in every run. The run omitted `--cache-policy-change`, which this
+change needs: one pass instead of two changes the expert-cache lookups (hit
+rate A 0.515, B 0.321 at 10000), so the harness dropped every pair. The raw
+timed runs, 29 A and 30 B in A B B A quads:
+
+| metric | A median (range) | B median (range) | gain |
+|---|---:|---:|---:|
+| ttft 10000 (s) | 27.2 (26.7-27.8) | 22.8 (22.3-23.4) | +19.3% |
+| guard ttft 16896 (s, one pair) | 35.7 | 29.4 | +21% |
+
+The ranges do not overlap.
+
 ## Adding a row
 
 1. `SF_PARITY_FLAGS=--ssd-streaming tools/parity-check.sh sf-ds4-1flash` from
