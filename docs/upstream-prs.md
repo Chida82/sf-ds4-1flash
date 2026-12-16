@@ -246,7 +246,7 @@ into `ds4.h`, `ds4_eval.c`, `ds4_bench.c` and the tests. The rest:
 
 | Commit | Subject | Verdict | Reason |
 |---|---|---|---|
-| `9954874` | Download DeepSeek V4.1 Flash 1214 for Q2 and MXFP4 | adopt, adapted | `download.sh main` fetches `DeepSeek-V4.1-Flash-1214-IQ2_XXS-Q2_K-imatrix.gguf`; same size and tensor layout as `1017`, new weights. The vision encoder is unchanged (same file in `antirez/deepseek-v4.1-flash-gguf`, and the commit keeps it) |
+| `9954874` | Download DeepSeek V4.1 Flash 1214 for Q2 and MXFP4 | adopt, adapted | `download.sh main` fetches `DeepSeek-V4.1-Flash-1214-IQ2_XXS-Q2_K-imatrix.gguf`; same size and tensor layout as `1017`, new weights. The vision encoder was left at the first release's here, which did not match 1214: upstream published `DeepSeek-V4.1-Flash-1214-Vision.gguf` and pairs encoder and model by source revision (`f966b23`), taken in `880` |
 | `a1b6169` | Find Metal shaders beside the executable | adopt | binaries run from any directory (sfctl, a copied kit); the comment drops the `ds4-agent` reason |
 | `7210626`, `973255f` | perplexity scorer help and partial-input warning | adopt | CLI text and one warning; the README example runs this child's binary |
 | `a49e644` | Encode low V4.1 reasoning effort as level 50 | not reachable | `610` maps `low` to level 25 and no frontend produces `DS4_THINK_LOW` |

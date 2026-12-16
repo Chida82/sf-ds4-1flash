@@ -14,7 +14,7 @@ sync would conflict on it.
 
 The GLM-specific quality runner that used to drive these images is gone.
 Point the server tests above at a running `sf-ds4-1flash-server` with
-`--vision gguf/DeepSeek-V4.1-Flash-Vision.gguf` instead.
+`--vision gguf/DeepSeek-V4.1-Flash-1214-Vision.gguf` instead.
 
 `earth.jpg` is NASA's public-domain Apollo 17 image AS17-148-22727, downloaded
 from Wikimedia Commons:
