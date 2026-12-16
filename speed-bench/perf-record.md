@@ -2805,7 +2805,17 @@ timed runs, 29 A and 30 B in A B B A quads:
 | ttft 10000 (s) | 27.2 (26.7-27.8) | 22.8 (22.3-23.4) | +19.3% |
 | guard ttft 16896 (s, one pair) | 35.7 | 29.4 | +21% |
 
-The ranges do not overlap.
+The ranges do not overlap. A rerun with `--cache-policy-change` (900 s,
+12 pairs, no pair dropped, bitwise) gives the interval:
+
+| metric | A | B | gain | 95% CI |
+|---|---:|---:|---:|---|
+| ttft 10000 (s) | 21.6 | 17.8 | +21.2% | +20.7 .. +23.5 |
+| first token 10000 (ms) | 182.8 | 173.1 | +7.8% | -2.8 .. +12.8 |
+| guard ttft 16896 (s, one pair) | 30.0 | 24.7 | +21.6% | |
+
+The absolute times are lower than in the first run (a cooler machine at
+02:00, thermal Nominal more often); the ratio holds.
 
 ## 840 tails in the same pass (2026-12-16, S1)
 
