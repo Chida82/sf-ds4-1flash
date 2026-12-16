@@ -271,7 +271,7 @@ grouped into the changes that evaluate them against this child (`800`):
 | `95dcfa3` | grouped routes from 64 rows | candidate -> 840 |
 | `8844e24` | `ds41_stream_layers_fit` at session creation | candidate -> 840 |
 | `23d2654` | decay 96 tokens, seed priority | candidate -> 810 |
-| `7ee4189` | flush after attention before the router in streamed Q2 decode | candidate -> 820 |
+| `7ee4189` | flush after attention before the router in streamed Q2 decode | history: 820 measured decode neutral, first token 2048 -3.3% |
 | `151057e` | tests | with its groups (840, 850) |
 | `5c7abc1` | docs | docs only |
 

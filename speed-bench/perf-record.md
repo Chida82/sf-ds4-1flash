@@ -22,6 +22,7 @@ figures are in the named section.
 
 | Idea | Why it does not help here | Section |
 |---|---|---|
+| Attention committed on its own before the router batch in streamed Q2 decode (upstream `7ee4189`, change `820`) | Bitwise, decode neutral (2048 -0.1%, 8192 +0.1%, CIs within +-0.2%, 14 pairs) and the first token at 2048 3.3% slower (CI -5.8 .. -1.6). The router batch here already commits on its own (`132`/`210`), so a third commit per layer only adds CPU work. | 820 attention submitted before the router |
 | GPU route forecast with read-ahead hints in decode (upstream `a646358`, `da02932`, `cabeccf`, change `830`) | Upstream's own build loses with it on 1214: decode with `DS4_METAL_V41_SSD_LOOKAHEAD=1` against `=0`, 4 A B B A pairs, median ratio 0.980 at 2048 and 0.976 at 8192, against a port gate of 1.02. This child's decode is 22-35% faster than upstream's already (`800`). | 830 decode read-ahead |
 | Decode Q8 matvecs: rows per threadgroup (NR0 1/2/4), output exact | The gap to the vocabulary head's 605 GB/s comes from NSG and dispatch size. Changing NSG changes the summation order. The best row mix predicted 0.16 ms per token and measured decode 2048 -0.57% (CI below zero). | Decode kernels after 70 |
 | Long decode index rows scored from bf16 keys (upstream `64ceeea`, change `740`) | Bitwise and ported, but neutral: after 40000 / 72000 tokens the steady decode stayed within 0.3% of `690`'s over clean A B B A pairs, while the copy costs 256 bytes per index key. The scorer is not on the critical path at these lengths. | 690 long-context index |
@@ -2864,6 +2865,28 @@ ahead forced on (`DS4_METAL_V41_SSD_LOOKAHEAD=1`) and off (`=0`), order
 The first token after the prompt was unchanged (700 against 722 ms at 2048,
 351 against 338 at 8192). Below the 1.02 gate: the change closes without a
 port (tasks 1.3 and group 2 not run).
+
+## 820 attention submitted before the router (2026-12-16)
+
+Port of upstream `7ee4189`: in streamed single-box Q2 decode,
+`ds4_gpu_flush_commands()` after attention and before the HC mix, so the
+GPU runs attention while the CPU encodes the router batch; the end-of-layer
+flush stays. The S0 timeline probe of the design was skipped: the port is
+19 lines, and the harness decides directly. Switch test
+(`DS4_METAL_DISABLE_V41_ATTENTION_SUBMIT`) bitwise at prefix 511 and 2047.
+
+Harness, A = `main` (`800` tree), B = `820`, `--kinds decode --guards
+guard-decode --bitwise`, 1800 s, 14 pairs:
+
+| metric | A | B | gain | 95% CI |
+|---|---:|---:|---:|---|
+| decode 2048 (t/s) | 33.9 | 33.9 | -0.1% | -0.2 .. +0.0 |
+| first token 2048 (ms) | 173.6 | 180.8 | -3.3% | -5.8 .. -1.6 |
+| decode 8192 (t/s) | 33.7 | 33.7 | +0.1% | -0.2 .. +0.2 |
+| first token 8192 (ms) | 172.2 | 170.1 | -2.2% | -13.7 .. +2.0 |
+| guard decode 2500 (one pair) | 34.6 | 34.8 | +0.4% | |
+
+Not kept.
 
 ## Adding a row
 
