@@ -92,6 +92,25 @@ static int check_dispatch(void) {
     CHECK(setenv("DS4_METAL_DISABLE_V41_ROW_TAIL", "1", 1) == 0);
     CHECK(ds41_prefill_count(&g, 2048 + 252) == 2048);
     CHECK(unsetenv("DS4_METAL_DISABLE_V41_ROW_TAIL") == 0);
+    /* 840: with two layers of explicit buffers, a 64-255-row first prompt
+     * is one short selective pass; appends and shorter prompts stay token by
+     * token. */
+    g.streaming_prefill_bytes = UINT64_C(8) << 30;
+    for (uint32_t warm = 0; warm < 2; warm++) {
+        g.pos = warm;
+        CHECK(ds41_prefill_count(&g, 63) == 1);
+        CHECK(ds41_prefill_count(&g, 64) == (warm ? 1 : 64));
+        CHECK(ds41_prefill_count(&g, 255) == (warm ? 1 : 255));
+        CHECK(ds41_prefill_count(&g, 256) == 256);
+    }
+    g.pos = 0;
+    CHECK(setenv("DS4_METAL_DISABLE_V41_SHORT_GROUPED", "1", 1) == 0);
+    CHECK(ds41_prefill_count(&g, 150) == 1);
+    CHECK(unsetenv("DS4_METAL_DISABLE_V41_SHORT_GROUPED") == 0);
+    CHECK(setenv("DS4_METAL_V41_SELECTIVE_SWEEP_MAX", "0", 1) == 0);
+    CHECK(ds41_prefill_count(&g, 150) == 1);
+    CHECK(unsetenv("DS4_METAL_V41_SELECTIVE_SWEEP_MAX") == 0);
+    g.streaming_prefill_bytes = 0;
     CHECK(setenv("DS4_METAL_DISABLE_V41_LAST_TILE_PASS", "1", 1) == 0);
     CHECK(ds41_prefill_count(&g, 10000) == 8192);
     CHECK(unsetenv("DS4_METAL_DISABLE_V41_LAST_TILE_PASS") == 0);

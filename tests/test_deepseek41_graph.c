@@ -245,13 +245,13 @@ static int check_prefill_expert_stream(void) {
     REQUIRE(setenv("DS4_METAL_STREAMING_PREFILL_LAYER_PREPARE_THREADS", "7", 1) == 0);
     ds4_model invalid_model = model;
     invalid_model.fd = -1;
-    REQUIRE(!ds41_prefill_expert_read_start(&slots[0], &invalid_model, &weights.layer[0], 0));
+    REQUIRE(!ds41_prefill_expert_read_start(&slots[0], &invalid_model, &weights.layer[0], 0, NULL));
     for (unsigned il = 0; il < LAYERS; il++) {
         ds41_prefill_expert_slot *slot = &slots[il & 1u];
-        REQUIRE(ds41_prefill_expert_read_start(slot, &model, &weights.layer[il], il));
+        REQUIRE(ds41_prefill_expert_read_start(slot, &model, &weights.layer[il], il, NULL));
         const int reader = slot->read_fd;
         REQUIRE(slot->owns_read_fd && reader != model.fd && fcntl(reader, F_GETFD) >= 0);
-        REQUIRE(!ds41_prefill_expert_read_start(slot, &model, &weights.layer[il], il));
+        REQUIRE(!ds41_prefill_expert_read_start(slot, &model, &weights.layer[il], il, NULL));
         REQUIRE(ds41_prefill_expert_read_join(slot));
         REQUIRE(!slot->owns_read_fd && slot->read_fd == -1);
         REQUIRE(fcntl(reader, F_GETFD) == -1 && errno == EBADF);
@@ -263,7 +263,7 @@ static int check_prefill_expert_stream(void) {
     /* Reread layers 0/1 into separate slots, then shadow the complete mmap
      * reference with layer 1 bytes bound at layer 0 offsets. */
     for (unsigned i = 0; i < 2; i++) {
-        REQUIRE(ds41_prefill_expert_read_start(&slots[i], &model, &weights.layer[i], i));
+        REQUIRE(ds41_prefill_expert_read_start(&slots[i], &model, &weights.layer[i], i, NULL));
         REQUIRE(ds41_prefill_expert_read_join(&slots[i]));
     }
     const uint64_t counts[] = {ROWS * WIDTH, ROWS * ROUTES, ROWS * ROUTES,
@@ -318,7 +318,7 @@ static int check_prefill_expert_stream(void) {
      * layer is read into the other slot. */
     REQUIRE(ds4_gpu_stream_prefill_bind_layer(&slots[0].table,
         slots[0].tensor[0], slots[0].tensor[1], slots[0].tensor[2]));
-    REQUIRE(ds41_prefill_expert_read_start(&slots[1], &model, &weights.layer[2], 2));
+    REQUIRE(ds41_prefill_expert_read_start(&slots[1], &model, &weights.layer[2], 2, NULL));
     for (unsigned tile = 0; tile < 3; tile++) {
         REQUIRE(prefill_stream_moe(&model, &weights.layer[0], t, actual));
         REQUIRE(memcmp(reference[0], actual, output_bytes) == 0);
@@ -347,7 +347,7 @@ static int check_prefill_expert_stream(void) {
         ds4_gpu_set_streaming_expert_cache_budget(3);
         REQUIRE(ds4_gpu_begin_commands());
         REQUIRE(ds4_gpu_stream_expert_cache_seed_experts_gpu_copy(&table, cached, NULL, 3));
-        REQUIRE(ds41_prefill_expert_read_start(&slots[0], &model, l, 2));
+        REQUIRE(ds41_prefill_expert_read_start(&slots[0], &model, l, 2, NULL));
         REQUIRE(slots[0].ram_bytes == 0);
         REQUIRE(ds41_prefill_expert_read_join(&slots[0]));
         REQUIRE(ds4_gpu_end_commands());
@@ -360,13 +360,13 @@ static int check_prefill_expert_stream(void) {
                 REQUIRE(pwrite(model.fd, clobber, n, (off_t)(starts[j] + cached[i] * per[j] + b)) ==
                         (ssize_t)n);
             }
-        REQUIRE(ds41_prefill_expert_read_start(&slots[0], &model, l, 2));
+        REQUIRE(ds41_prefill_expert_read_start(&slots[0], &model, l, 2, NULL));
         REQUIRE(slots[0].ram_bytes == 3 * expert_bytes);
         for (unsigned e = 0; e < EXPERTS; e++)
             REQUIRE(slots[0].ready[e] == (e == 1 || e == 4 || e == 5));
         /* One queued copy at a time: the next waits for this one's sources. */
         REQUIRE(!ds4_gpu_stream_prefill_copy_cached(&table, slots[1].tensor[0], slots[1].tensor[1],
-                                                    slots[1].tensor[2], ready, &bytes));
+                                                    slots[1].tensor[2], ready, &bytes, NULL));
         REQUIRE(ds41_prefill_expert_read_join(&slots[0]));
         for (unsigned j = 0; j < 3; j++) REQUIRE(memcmp(ds4_gpu_tensor_contents(slots[0].tensor[j]),
             model.map + tensors[2][j].abs_offset, sizes[j]) == 0);
@@ -375,10 +375,30 @@ static int check_prefill_expert_stream(void) {
         REQUIRE(ds4_gpu_stream_expert_cache_seed_experts_gpu_copy(&table, extra, NULL, 1));
         REQUIRE(ds4_gpu_end_commands());
         REQUIRE(ds4_gpu_stream_prefill_copy_cached(&table, slots[1].tensor[0], slots[1].tensor[1],
-                                                   slots[1].tensor[2], ready, &bytes));
+                                                   slots[1].tensor[2], ready, &bytes, NULL));
         REQUIRE(ds4_gpu_stream_prefill_copy_wait());
         for (unsigned e = 0; e < EXPERTS; e++) REQUIRE(ready[e] == (e == 1 || e == 4 || e == 7));
         REQUIRE(bytes == 3 * expert_bytes);
+        /* sf: 840 a mask delivers only the wanted experts: 1 from RAM (its
+         * file bytes are clobbered), 2 from disk; the others count as ready
+         * and their slot bytes are not touched. */
+        {
+            uint8_t wanted[EXPERTS] = {0};
+            wanted[1] = wanted[2] = 1;
+            for (unsigned j = 0; j < 3; j++)
+                memset(ds4_gpu_tensor_contents(slots[0].tensor[j]), 0x3c, per[j] * EXPERTS);
+            REQUIRE(ds41_prefill_expert_read_start(&slots[0], &model, l, 2, wanted));
+            REQUIRE(slots[0].ram_bytes == expert_bytes);
+            REQUIRE(slots[0].model_bytes == expert_bytes);
+            for (unsigned e = 0; e < EXPERTS; e++) REQUIRE(slots[0].ready[e] == (e != 2));
+            REQUIRE(ds41_prefill_expert_read_join(&slots[0]));
+            for (unsigned j = 0; j < 3; j++) for (unsigned e = 0; e < EXPERTS; e++) {
+                const uint8_t *d = (const uint8_t *)ds4_gpu_tensor_contents(slots[0].tensor[j]) + e * per[j];
+                if (wanted[e]) REQUIRE(memcmp(d, model.map + starts[j] + e * per[j], per[j]) == 0);
+                else REQUIRE(d[0] == 0x3c && d[per[j] - 1] == 0x3c);
+            }
+            fprintf(stderr, "V4.1 prefill expert mask: wanted experts from RAM and disk, others untouched PASS\n");
+        }
         ds4_gpu_set_streaming_expert_cache_budget(0);
         REQUIRE(ds4_gpu_stream_expert_cache_current_count() == 0);
         for (unsigned j = 0; j < 3; j++) for (unsigned i = 0; i < 3; i++)
@@ -485,12 +505,12 @@ static int check_prefill_expert_stream(void) {
                            junk, sizes[j], (off_t)t3->abs_offset) == (ssize_t)sizes[j]);
         }
         /* Writing the checked file stops prefill before any read is queued. */
-        REQUIRE(!ds41_prefill_expert_read_start(&slots[0], &none, l, 0));
+        REQUIRE(!ds41_prefill_expert_read_start(&slots[0], &none, l, 0, NULL));
         REQUIRE(!slots[0].started && !slots[0].owns_read_fd);
         struct stat rs;
         REQUIRE(fstat(none.replica_fd, &rs) == 0);
         none.replica_mtime = rs.st_mtimespec; /* as if the clobbered copy had been checked */
-        REQUIRE(ds41_prefill_expert_read_start(&slots[0], &none, l, 0));
+        REQUIRE(ds41_prefill_expert_read_start(&slots[0], &none, l, 0, NULL));
         REQUIRE(slots[0].n_up == 3 && slots[0].up_fd == none.replica_fd);
         REQUIRE(slots[0].replica_bytes == sizes[1] && slots[0].model_bytes == sizes[0] + sizes[2]);
         REQUIRE(ds41_prefill_expert_read_join(&slots[0]));
@@ -498,14 +518,14 @@ static int check_prefill_expert_stream(void) {
         for (unsigned j = 0; j < 3; j++) REQUIRE(memcmp(ds4_gpu_tensor_contents(slots[0].tensor[j]),
             model.map + tensors[0][j].abs_offset, sizes[j]) == 0);
         /* Both slots read from both drives at once, as in a sweep. */
-        REQUIRE(ds41_prefill_expert_read_start(&slots[1], &none, &weights.layer[1], 1));
-        REQUIRE(ds41_prefill_expert_read_start(&slots[0], &none, l, 0));
+        REQUIRE(ds41_prefill_expert_read_start(&slots[1], &none, &weights.layer[1], 1, NULL));
+        REQUIRE(ds41_prefill_expert_read_start(&slots[0], &none, l, 0, NULL));
         REQUIRE(ds41_prefill_expert_read_join(&slots[1]) && ds41_prefill_expert_read_join(&slots[0]));
         for (unsigned j = 0; j < 3; j++) REQUIRE(memcmp(ds4_gpu_tensor_contents(slots[1].tensor[j]),
             model.map + tensors[1][j].abs_offset, sizes[j]) == 0);
         /* A truncated copy is refused; the model's descriptor survives. */
         REQUIRE(ftruncate(replica, (off_t)(l->ffn_up_exps->abs_offset + sizes[1] / 2)) == 0);
-        REQUIRE(!ds41_prefill_expert_read_start(&slots[0], &none, l, 0));
+        REQUIRE(!ds41_prefill_expert_read_start(&slots[0], &none, l, 0, NULL));
         REQUIRE(!slots[0].started && fcntl(model.fd, F_GETFD) >= 0);
         REQUIRE(pwrite(model.fd, model.map + l->ffn_up_exps->abs_offset, sizes[1],
                        (off_t)l->ffn_up_exps->abs_offset) == (ssize_t)sizes[1]);
@@ -516,20 +536,20 @@ static int check_prefill_expert_stream(void) {
     }
     /* EOF and cancellation cleanup join every worker before releasing slots. */
     REQUIRE(ftruncate(model.fd, tensors[2][2].abs_offset + sizes[2] / 2) == 0);
-    REQUIRE(ds41_prefill_expert_read_start(&slots[0], &model, &weights.layer[2], 2));
+    REQUIRE(ds41_prefill_expert_read_start(&slots[0], &model, &weights.layer[2], 2, NULL));
     int reader = slots[0].read_fd;
     REQUIRE(slots[0].owns_read_fd);
     REQUIRE(!ds41_prefill_expert_read_join(&slots[0]));
     REQUIRE(!slots[0].started && !slots[0].owns_read_fd);
     REQUIRE(fcntl(reader, F_GETFD) == -1 && errno == EBADF);
-    REQUIRE(ds41_prefill_expert_read_start(&slots[1], &model, &weights.layer[1], 1));
+    REQUIRE(ds41_prefill_expert_read_start(&slots[1], &model, &weights.layer[1], 1, NULL));
     reader = slots[1].read_fd;
     REQUIRE(slots[1].owns_read_fd);
     /* An unlinked model keeps its original descriptor as a cached fallback;
      * joining that reader must never close the descriptor needed by decode. */
     REQUIRE(unlink(model_path) == 0);
     model_path_exists = false;
-    REQUIRE(ds41_prefill_expert_read_start(&slots[0], &model, &weights.layer[1], 1));
+    REQUIRE(ds41_prefill_expert_read_start(&slots[0], &model, &weights.layer[1], 1, NULL));
     REQUIRE(!slots[0].owns_read_fd && slots[0].read_fd == model.fd);
     REQUIRE(ds41_prefill_expert_read_join(&slots[0]));
     REQUIRE(fcntl(model.fd, F_GETFD) >= 0);
@@ -2995,6 +3015,18 @@ int main(int argc, char **argv) {
     if (argc == 4 && !strcmp(argv[2], "--row-tail")) {
         static const uint32_t f[] = {2300, 6524}; /* 2048 + 252 cold; +4224 = 4096 + 128 */
         return check_schedule_switch(argv[1], argv[3], "DS4_METAL_DISABLE_V41_ROW_TAIL", f, 2, "row tail");
+    }
+    if (argc == 4 && !strcmp(argv[2], "--selective-sweep")) {
+        /* 150 cold (single-token rows in one selective pass), then appends of
+         * 300 (mpp), 512 and 1000 (packed); every expert not delivered is
+         * poisoned, so reading one would show. The last two appends, 150 and
+         * 64, run token by token in both sessions: a short append is never
+         * grouped. The control's limit of 1 row also keeps its first prompt
+         * token by token. */
+        static const uint32_t f[] = {150, 450, 962, 1962, 2112, 2176};
+        setenv("DS4_METAL_V41_SELECTIVE_SWEEP_POISON", "1", 1);
+        return check_schedule_switch(argv[1], argv[3], "DS4_METAL_V41_SELECTIVE_SWEEP_MAX", f, 6,
+                                     "selective sweep");
     }
     if (argc == 4 && !strcmp(argv[2], "--engine-reopen"))
         return check_engine_reopen(argv[1], argv[3]);

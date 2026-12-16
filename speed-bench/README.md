@@ -115,7 +115,7 @@ One invocation:
    quads: one gain, no interval, marked in the summary.
 
 Kinds (`--kinds` takes names or the groups `cold`, `guards`, `all`, which
-leaves out `append-medium`, `tail` and `append-small`; `short` is in it, so every sync's A/B checks the
+leaves out `append-medium`, `tail`, `append-small`, `append-tiny` and the three `short-N`; `short` is in it, so every sync's A/B checks the
 chat-sized turns of `770`; there is no default, each change names what its
 phase needs). The shapes are those of the `b3f5018` sync, which runs a
 2049-8191-token remainder with a final tile of 256 rows or more as one sweep
@@ -134,6 +134,8 @@ phase needs). The shapes are those of the `b3f5018` sync, which runs a
 | `short` | 512, 1024, 1536 | 16 | `ttft 512`, `append +512 at 512`, `append +512 at 1024` (s), first token ms | a short prompt and two chat-sized turns, one sweep each (the turns were token-major before `770`) | |
 | `tail` | 2300 | 16 | `ttft 2300` | a 2048-row tile and a 252-row tail (`840`): token by token after the sweep, or inside it | |
 | `append-small` | 5000, 5150 | 16 | `append +150` (s), first token ms | a chat turn under the 256-row warm minimum (`840`) | |
+| `append-tiny` | 5000, 5064, 5192, 5384 | 16 | `append +64`, `+128`, `+192` (s), first token ms | the smallest chat turns, token by token (`840` measured grouping them) | |
+| `short-96`, `short-128`, `short-150` | 96, 128, 150 | 16 | `ttft N` (s), first token ms | one cold prompt under 256 rows: one selective pass since `840`, token by token before | |
 | `guard-16896` | 16896 | 16 | `guard ttft 16896` | two 8192-row sweeps plus a 512-row sweep (token-major before `770`): the >10K guard | 74-76 s |
 | `guard-decode` | 8192 | 2500 | `guard decode 2500` | a long answer at 8K: the >2000-token guard | 172-173 s |
 

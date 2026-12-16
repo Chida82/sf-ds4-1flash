@@ -78,13 +78,18 @@ KINDS = {
     'tail': {'frontiers': (2300,), 'gen': 16},
     # a chat turn under the 256-row warm minimum, after a 5000-token prompt (840)
     'append-small': {'frontiers': (5000, 5150), 'gen': 16},
+    # 840 S2: short cold prompts, and appends of 64, 128 and 192 rows after 5000
+    'short-96': {'frontiers': (96,), 'gen': 16},
+    'short-128': {'frontiers': (128,), 'gen': 16},
+    'short-150': {'frontiers': (150,), 'gen': 16},
+    'append-tiny': {'frontiers': (5000, 5064, 5192, 5384), 'gen': 16},
     'guard-16896': {'frontiers': (16896,), 'gen': 16},
     'guard-decode': {'frontiers': (8192,), 'gen': 2500},
 }
 GROUPS = {
     'cold': [k for k in KINDS if k.startswith('cold-')],
     'guards': [k for k in KINDS if k.startswith('guard-')],
-    'all': [k for k in KINDS if not k.startswith('guard-') and k not in ('append-medium', 'tail', 'append-small')],
+    'all': [k for k in KINDS if not k.startswith('guard-') and k not in ('append-medium', 'tail', 'append-small', 'short-96', 'short-128', 'short-150', 'append-tiny')],
 }
 # Seconds reserved for each guard's single A, B pair (design D6); measured in task 6.2.
 GUARD_SECONDS = {'guard-16896': 80.0, 'guard-decode': 180.0}
@@ -325,6 +330,11 @@ def metrics(kind, rows):
         m['prefill 5000'] = seconds(rows[5000])
         m['append +150'] = seconds(rows[5150])
         m['first token 5150 ms'] = float(rows[5150]['gen_first_ms'])
+    elif kind == 'append-tiny':
+        m['prefill 5000'] = seconds(rows[5000])
+        for f, n in ((5064, 64), (5192, 128), (5384, 192)):
+            m[f'append +{n}'] = seconds(rows[f])
+            m[f'first token {f} ms'] = float(rows[f]['gen_first_ms'])
     elif kind == 'short':
         m['ttft 512'] = seconds(rows[512])
         m['first token 512 ms'] = float(rows[512]['gen_first_ms'])

@@ -22,6 +22,8 @@ figures are in the named section.
 
 | Idea | Why it does not help here | Section |
 |---|---|---|
+| Grouping 64-255-row appends into one selective pass (upstream `977ed6d`/`95dcfa3`, change `840` S2 on warm sessions) | Bitwise, but slower at every size: +64 -27%, +128 -15.8%, +150 -7.5%, +192 -5.9%, and the first token about 100 ms later. With the 82GB cache warm a token costs about 28 ms, less than a pass. Kept for first prompts only (+17-20%). | 840 short prompts and selective delivery |
+| Selective delivery for one-tile sweeps above 1024 rows (`DS4_METAL_V41_SELECTIVE_SWEEP_MAX=2048`) | append +1500 -3.5% (-3.8 .. -3.3), bitwise: that many rows select enough experts that reading them after the router loses to reading the whole layer during the previous one. | 840 short prompts and selective delivery |
 | Seed priority 1..8 after a prefill sweep (upstream `23d2654`'s seed half, change `810` S2) | On top of the 96-token decay: bitwise, decode +0.8/+0.5% (CIs crossing zero), appends -1.4% (+300, CI -1.9 .. -1.1), -0.6% (+1500) and -1.0% (+512 at 1024). The 1..32 rank priority stays. | 810 expert cache decay and seed weight |
 | Attention committed on its own before the router batch in streamed Q2 decode (upstream `7ee4189`, change `820`) | Bitwise, decode neutral (2048 -0.1%, 8192 +0.1%, CIs within +-0.2%, 14 pairs) and the first token at 2048 3.3% slower (CI -5.8 .. -1.6). The router batch here already commits on its own (`132`/`210`), so a third commit per layer only adds CPU work. | 820 attention submitted before the router |
 | GPU route forecast with read-ahead hints in decode (upstream `a646358`, `da02932`, `cabeccf`, change `830`) | Upstream's own build loses with it on 1214: decode with `DS4_METAL_V41_SSD_LOOKAHEAD=1` against `=0`, 4 A B B A pairs, median ratio 0.980 at 2048 and 0.976 at 8192, against a port gate of 1.02. This child's decode is 22-35% faster than upstream's already (`800`). | 830 decode read-ahead |
@@ -57,7 +59,7 @@ figures are in the named section.
 | Judging a kernel from back-to-back single timeline runs | Thermal drift is larger than the effect: the same baseline read 29 and 39 ms per dispatch. Use the harness's sections mode. | Prefill routed experts after 80 |
 | DSpark speculative decoding (#1073) under streaming, single session | One verify row costs about 0.6 of a decode token bitwise (attention +0.33, MoE +0.30 ms a layer): the rows of one user share few experts. Main projects to about 0.85x on code; an exact batched attention to 0.96x at best. | DSpark verify cost under streaming |
 | N-gram prompt lookup (#1167) under streaming | The verify row costs as in DSpark: on main 0.78-0.98x with #1167s rule, 1.21x only on whole-file rewrites, about 1x on edit blocks, prose and reasoning even with long matches. | Prompt lookup under streaming |
-| Approximate decoder prefill (`530`, DeepInfer's YOCO truncation: layers 21-39 on the last 128 rows of a sweep), opt-in, output not identical | A layer's expert read is paid whatever the row count (128 rows touch most of its experts): ceiling 0 on `cold-2500` and `cold-5000`, about 3% of ttft on `cold-10000`. Re-evaluate without SSD streaming, where the read-free ceiling is 9-23%. | Approximate decoder prefill ceiling |
+| Approximate decoder prefill (`530`, DeepInfer's YOCO truncation: layers 21-39 on the last 128 rows of a sweep), opt-in, output not identical | A layer's expert read was paid whatever the row count, since delivery was whole layers (the `840` count: 64 rows select 21-27% of a layer's experts and 512 rows about half, so selective delivery could lift this): ceiling 0 on `cold-2500` and `cold-5000`, about 3% of ttft on `cold-10000`. Re-evaluate without SSD streaming, where the read-free ceiling is 9-23%. | Approximate decoder prefill ceiling |
 
 ## Situation 0 (2026-09-27, `main` at `a60b8ee`)
 
@@ -2183,7 +2185,7 @@ Even a perfectly copied answer is held near 1/c, about 1.3x. Edit blocks copy 45
 | cold-5000 | 44.7 s | 2048-row tiles at 0 (23 layer steps) and 2048 (40), then 904 tokens | 14.2 s (1.2 / 12.6) | 16 of 21 | 3.9 s (9%) | 0 |
 | cold-10000 | 27.2 s | 8192-row wide sweep in 4096-row chunks with the decoder suffix tiles (2048 down to 1 row), then a 1808-row sweep | 25.2 s (1.1 / 23.0) | 28 of 40 | 6.2 s (23%) | 0.7 s (3%) |
 
-- **"Ceiling with reads"** keeps every layer's expert read (128 rows touch most of a layer's experts) and takes one layer's read as the median wall of the read-bound steps (364, 280 and 180 ms per shape). A step saves `encode - max(read, encode * K / rows)` only when it was compute-bound. The stage profile ends the command buffer at each stage, so its compute runs high and this ceiling is itself optimistic.
+- **"Ceiling with reads"** keeps every layer's expert read (whole-layer delivery; the `840` count later found 64 rows select 21-27% of a layer's experts and 512 rows about half) and takes one layer's read as the median wall of the read-bound steps (364, 280 and 180 ms per shape). A step saves `encode - max(read, encode * K / rows)` only when it was compute-bound. The stage profile ends the command buffer at each stage, so its compute runs high and this ceiling is itself optimistic.
 - **Against the earlier decomposition.** The decoder suffix of the 10000 run sums to about 4.6 s, against "about 4 s"; the 2048-row sweep's stages sum to 13.2 s, above the 9.1-10.2 s recorded, under the same profile.
 - **Why the read wins.** As in "Prefill routed experts after 80": reading a layer's experts costs about 250-330 ms against about 100 ms of unprofiled GPU work on 2048-row sweeps, so a shorter decoder only lengthens the read wait. cold-2500 also spends 16 of its 30 s in the token-by-token tail, which the change does not touch.
 - **Verdict for task 1.2.** cold-2500 and cold-5000: no ceiling. cold-10000: at most about 3% of time to first token, above the harness's resolution on ttft, so by D1 the change does not stop by itself: the ceiling goes to the owner before any code. The typical mix's end-to-end ceiling is well under 1% (answers of 200-2000 tokens dominate).
@@ -2847,9 +2849,99 @@ token by token after the sweep warmed the decode cache (hit rate 0.873); in
 the pass it does not (0.501). On a 2300-token prompt that is 6.5 s saved
 against 0.16 s lost. A 150-token append stays under the 256-row minimum
 and is unchanged, as are the `short` shapes (whole sweeps already).
-S2 (grouped short prompts) and S3 (selective delivery, upstream's 7.3 s
-against 11.0 s here on a cold 512) need upstream's selective layer reads,
-which this child does not have; they stay open.
+S2 (grouped short prompts) and S3 (selective delivery) are in the next
+section.
+
+## 840 short prompts and selective delivery (2026-12-16, S2 and S3)
+
+Before this change every sweep read all 384 experts of each layer, minus
+those the decode cache held. S3 routes a one-tile sweep's layer first and
+delivers only the experts its rows selected; S2 runs a 64-255-row first
+prompt as one such pass with the single-token kernels. Upstream `977ed6d`,
+`95dcfa3`, `8844e24` and the Q2 half of `2c2efba`, rewritten on this child's
+explicit two-slot buffers (`ds41_selective_deliver`): upstream's code sits on
+its `ds4_gpu_stream_layers`, which is not here.
+
+**Count** (task 1.4, no timing: the prefill profile, 82GB cache, appends
+after 5000 tokens of context). Per layer, the distinct experts a sweep
+selects that the decode cache does not hold, over the experts a whole-layer
+delivery reads from disk:
+
+| Append | novel | `ds4_server.c` | mixed |
+|---|---:|---:|---:|
+| +64 | 7.2 of 186 (0.04) | 0.04 | 0.12 |
+| +150 | 0.08 | 0.05 | 0.08 |
+| +300 | 24.9 of 195 (0.13) | 0.14 | 0.20 |
+| +512 | 55.8 of 207 (0.27) | 0.22 | 0.25 |
+| +1000 | 77.3 of 212 (0.37) | 0.49 | 0.51 |
+
+Of a whole layer, 64 rows select 21-27% of the experts and 512 rows about
+half (a cold 512-token prompt: 186 of 384). So a sweep's read is not a fixed
+cost: on a warm cache a chat-sized append needs 4-25% of the bytes it read.
+
+**S3 harness.** A = `main` (`9a3bc422`), B = S3 alone, `--kinds
+append,short,decode --guards guard-decode --bitwise --cache-policy-change`,
+2700 s, 29 pairs, tokens and logits identical, cache hit rates equal.
+
+| metric | A | B | gain | 95% CI |
+|---|---:|---:|---:|---|
+| append +300 (s) | 6.21 | 2.64 | +134.7% | +134.4 .. +139.9 |
+| ttft 512 (s) | 11.6 | 8.01 | +44.8% | +42.8 .. +46.4 |
+| append +512 at 512 (s) | 6.46 | 3.31 | +95.3% | |
+| append +512 at 1024 (s) | 6.11 | 3.24 | +92.2% | |
+| append +1500 (s) | | | +0.6% | over the limit: whole layers |
+| decode 2048 / 8192 | | | +0.5% / +0.0% | |
+| first token 2048 (ms) | | | -9.6% | -22.5 .. +0.7 |
+| guard decode | | | +0.3% | |
+
+**Limit.** The same build with `DS4_METAL_V41_SELECTIVE_SWEEP_MAX=2048`
+against the default 1024, `--kinds append`, 24 pairs, bitwise: append +1500
+6.41 -> 6.65 s, -3.5% (-3.8 .. -3.3); append +300 unchanged. At 1500 rows a
+layer selects enough experts that reading them after the router costs more
+than reading the whole layer while the previous one computes. The limit
+stays 1024.
+
+**S2 harness, first prompts.** A = `main`, B = S2 and S3, kinds `short-96`,
+`short-128`, `short-150` (one cold prompt each, added by this change),
+`--bitwise --cache-policy-change`, 1800 s, 19 pairs, bitwise:
+
+| metric | A | B | gain | 95% CI |
+|---|---:|---:|---:|---|
+| ttft 96 (s) | 7.44 | 6.19 | +20.3% | +17.8 .. +20.9 |
+| ttft 128 (s) | 8.77 | 7.43 | +17.6% | +15.9 .. +19.4 |
+| ttft 150 (s) | 9.62 | 8.19 | +17.5% | +16.9 .. +18.2 |
+| first token 96 / 128 / 150 (ms) | 55 / 37 / 31 | 151 / 143 / 137 | | |
+
+The first generated token pays about 100 ms, as after S1's tail: the pass
+seeds the decode cache instead of warming it token by token. 64-95 rows
+were not measured; the threshold is upstream's 64.
+
+**S2 on appends: not kept.** With S2 also scheduling 64-255-row appends
+(upstream does), kinds `append-small` and `append-tiny` (5000 tokens, then
++64, +128, +192), 29 pairs, bitwise: append +64 -27%, +128 -15.8%, +150
+-7.5%, +192 -5.9%, each with a first token about 100 ms later and a lower
+decode hit rate (0.870 -> 0.413). With the cache warm a token costs about
+28 ms here, so 150 tokens cost less than one pass. S2 is limited to a
+session's first prompt (`!g->pos`), and `770`'s 256-row warm minimum stays.
+
+**Tests.** `make test-deepseek41-selective-sweep` runs 150 cold, then appends
+of 300, 512, 1000, 150 and 64 with every undelivered expert overwritten
+with 0xFF, against a session limited to whole layers and token-by-token
+short prompts: states and logits bitwise at each frontier, then 16 decode
+steps. Removing one expert from the delivery turns it red ("frontier 300:
+state span 9 differs"). In the 32 GiB test session: 150 cold 6.6 -> 5.7 s,
++300 8.0 -> 3.9, +512 7.9 -> 4.9, +1000 8.2 -> 7.1. The poison caught one
+real error: a short sweep ran the batched kernels until it was marked as
+single-token rows, since `prefix` equals the row count below 8192. With
+the explicit buffers forced off (a test-only hack), a grouped first prompt
+falls back to whole layers through mmap: still bitwise, but 150 rows took
+16.5 s against 8.6 token by token. The reserve is sized for two layers, so
+this needs a cache setting that shrinks it.
+
+**Not done.** S3b, upstream `f45833a`'s guessed reads of the next layer,
+needs the forecast router of `a646358`, which `830` did not port. Its
+ceiling is the distance to upstream on a cold 512-token prompt (8.0 s here,
+7.3 s in `800`'s table); `870` measures that distance again.
 
 ## 830 decode read-ahead (2026-12-16, S0)
 

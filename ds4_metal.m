@@ -17510,7 +17510,7 @@ static id<MTLCommandBuffer> g_stream_prefill_copy_cb;
 int ds4_gpu_stream_prefill_copy_cached(
         const ds4_gpu_stream_expert_table *table,
         ds4_gpu_tensor *gate, ds4_gpu_tensor *up, ds4_gpu_tensor *down,
-        uint8_t *ready, uint64_t *bytes) {
+        uint8_t *ready, uint64_t *bytes, const uint8_t *wanted) {
     if (!table || !gate || !up || !down || !ready || !bytes || g_stream_prefill_copy_cb ||
         table->layer >= DS4_METAL_STREAM_EXPERT_CACHE_MAX_LAYER ||
         table->n_total_expert > DS4_METAL_STREAM_EXPERT_CACHE_MAX_EXPERT) return 0;
@@ -17528,6 +17528,7 @@ int ds4_gpu_stream_prefill_copy_cached(
         id<MTLCommandBuffer> cb = nil;
         id<MTLBlitCommandEncoder> blit = nil;
         for (uint32_t e = 0; e < n; e++) {
+            if (wanted && !wanted[e]) continue;  /* sf: 840 selective sweep */
             const ds4_gpu_stream_expert_cache_entry *x = &g_stream_expert_cache[table->layer][e];
             if (!ds4_gpu_stream_expert_cache_entry_matches(x, table->model_map, table->model_size,
                     offsets[0] + e * per[0], offsets[1] + e * per[1], offsets[2] + e * per[2],

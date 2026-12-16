@@ -49,6 +49,7 @@ help:
 	@echo "  make test-deepseek41-steering-session  Steering off with a profile loaded == no profile, bitwise"
 	@echo "  make test-deepseek41-last-tile-pass  Partial tile after 8192 rows in the same SSD pass == two passes"
 	@echo "  make test-deepseek41-row-tail  32-255-row tail inside the sweep == token by token after it"
+	@echo "  make test-deepseek41-selective-sweep  selected-expert delivery == whole layers, poisoned"
 	@echo "  make test-deepseek41-engine-reopen  Close gives back wired memory: three engines in turn"
 	@echo "  make test-engram         Run the Engram store tests"
 	@echo "  make clean        Remove build outputs"
@@ -192,6 +193,12 @@ test-deepseek41-last-tile-pass: tests/test_deepseek41_graph
 .PHONY: test-deepseek41-row-tail
 test-deepseek41-row-tail: tests/test_deepseek41_graph
 	./tests/test_deepseek41_graph deepseek-v4.1-flash.gguf --row-tail speed-bench/promessi_sposi.txt
+
+# sf: 840 one-tile and 64-255-row sweeps delivering only the selected experts (the rest
+# poisoned) == whole-layer delivery, bitwise.
+.PHONY: test-deepseek41-selective-sweep
+test-deepseek41-selective-sweep: tests/test_deepseek41_graph
+	./tests/test_deepseek41_graph deepseek-v4.1-flash.gguf --selective-sweep speed-bench/promessi_sposi.txt
 
 # sf: 795 three engines opened and closed in turn: close gives back what the
 # engine wired (16 GiB cache each), and every cycle decodes the same logits.

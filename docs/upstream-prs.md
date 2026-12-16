@@ -261,15 +261,15 @@ grouped into the changes that evaluate them against this child (`800`):
 | `4dd489e` | carry the last partial tile in the same SSD pass | adopt -> 850: bitwise, ttft 10000 +21.2% (perf-record, 850) |
 | `86800a7` | two reusable Metal layers (`ds4_gpu_stream_layers`) | candidate, 850 S2 deferred (this child's `100`/`268` explicit buffers) |
 | `008c516` | reuse cached experts during prefill | candidate, 850 S2 deferred (this child's cache blit of `100`) |
-| `2c2efba` | MXFP4 limit 2048, lookahead cap 256 | candidate -> 850 (Q2 part -> 840) |
+| `2c2efba` | MXFP4 limit 2048, lookahead cap 256 | adopt, adapted -> 840 for the Q2 limit: selective delivery up to 1024 rows (2048 measured -3.5% on append +1500). The MXFP4 half and the lookahead cap are not reachable (Q2 only, no forecast) |
 | `da02932` | lookahead over the full MoE duration | history: 830 measured upstream's read-ahead at 0.98x decode on 1214 |
 | `cabeccf` | forecast for token-major prompt steps | history: 830 measured upstream's read-ahead at 0.98x decode on 1214 |
 | `bc6d1c6` | lend the prefill reserve to the decode cache | history: 860 measured the first token after a sweep 12-34% slower, decode gain not established |
-| `f45833a` | predict the next layer for short prompts | candidate -> 840 |
+| `f45833a` | predict the next layer for short prompts | not ported (840 S3b): needs `a646358`'s forecast router, which `830` left out. Ceiling: the cold 512 distance to upstream, measured again by `870` |
 | `5cbfdf9` | 32-255-row tails with single-token kernels while the layer is present | adopt -> 840: bitwise, ttft 2300 +52%, first token +155 ms (perf-record, 840) |
-| `977ed6d` | group single-row routes for 96-255 rows | candidate -> 840 |
-| `95dcfa3` | grouped routes from 64 rows | candidate -> 840 |
-| `8844e24` | `ds41_stream_layers_fit` at session creation | candidate -> 840 |
+| `977ed6d` | group single-row routes for 96-255 rows | adopt, adapted -> 840: rewritten on this child's two explicit buffers. Selective delivery: append +300 +135%, ttft 512 +45%; grouped first prompts +17-20%, bitwise. Appends are not grouped (-6 to -27% here) (perf-record, 840) |
+| `95dcfa3` | grouped routes from 64 rows | adopt -> 840: the 64-row threshold, first prompts only (96, 128 and 150 measured) |
+| `8844e24` | `ds41_stream_layers_fit` at session creation | already here in another form (840): the grouped pass needs the prefill reserve (`streaming_prefill_bytes`), and without the explicit buffers it keeps the single-token kernels on whole layers |
 | `23d2654` | decay 96 tokens, seed priority | adopt, adapted -> 810: the 96-token decay as the constant (decode +1.6-1.8%); the seed weight measured and not taken |
 | `7ee4189` | flush after attention before the router in streamed Q2 decode | history: 820 measured decode neutral, first token 2048 -3.3% |
 | `151057e` | tests | with its groups (840, 850) |
@@ -277,7 +277,7 @@ grouped into the changes that evaluate them against this child (`800`):
 
 `800` (perf-record, "800 upstream 2c2efba against this child on 1214")
 measured the range: this child stays ahead except on a cold 512-token prompt
-(upstream 7.3 s, here 12.0) and one- and two-tile prefill (4-5%).
+(upstream 7.3 s, here 12.0; 8.0 since `840`'s selective delivery) and one- and two-tile prefill (4-5%).
 
 ## PRs
 

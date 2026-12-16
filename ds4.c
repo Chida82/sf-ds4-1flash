@@ -24016,14 +24016,10 @@ static bool ds41_shared_down(ds41_gpu_graph *g, const ds4_model *m,
 
 /* Without shared_down the shared expert's down projection waits for
  * ds41_graph_after_moe, which folds it into the expand. */
-static bool ds41_moe_partial(ds41_gpu_graph *g, const ds4_model *m,
-                     const ds4_layer_weights *l, uint32_t il, uint32_t token, bool shared_down) {
-    uint64_t gate_row = 0, down_row = 0;
-    if (!tensor_nbytes(l->ffn_gate_exps->type, DS4_N_EMBD, &gate_row) ||
-        !tensor_nbytes(l->ffn_down_exps->type, DS4_N_FF_EXP, &down_row)) return false;
-    const bool shared_owner = g->tp_world == 2 &&
-        !getenv("DS4_METAL_DISABLE_V41_TP_SHARED_OWNER");
-    ds4_gpu_tensor *routed = shared_owner ? g->block : g->routed;
+/* sf: 840 the router of one row, split from ds41_moe_partial so a short
+ * sweep can route every row of a layer before its experts are delivered. */
+static bool ds41_moe_route_one(ds41_gpu_graph *g, const ds4_model *m,
+                               const ds4_layer_weights *l, uint32_t il, uint32_t token) {
     const ds4_tensor *bias = ds41_image_at(g, g->pos) ? l->ffn_exp_probs_vl : l->ffn_exp_probs_b;
     if (!bias) return false;
 #ifdef __APPLE__
@@ -24053,6 +24049,19 @@ static bool ds41_moe_partial(ds41_gpu_graph *g, const ds4_model *m,
     if (g->streaming && g->tp_world == 1 && !getenv("DS4_METAL_DISABLE_V41_READBACK_SPLIT") &&
         !ds4_gpu_split_readback(g->selected, DS4_N_EXPERT_USED)) return false;
 #endif
+    return true;
+}
+
+static bool ds41_moe_partial(ds41_gpu_graph *g, const ds4_model *m,
+                     const ds4_layer_weights *l, uint32_t il, uint32_t token, bool shared_down,
+                     bool routed_already) {
+    uint64_t gate_row = 0, down_row = 0;
+    if (!tensor_nbytes(l->ffn_gate_exps->type, DS4_N_EMBD, &gate_row) ||
+        !tensor_nbytes(l->ffn_down_exps->type, DS4_N_FF_EXP, &down_row)) return false;
+    const bool shared_owner = g->tp_world == 2 &&
+        !getenv("DS4_METAL_DISABLE_V41_TP_SHARED_OWNER");
+    ds4_gpu_tensor *routed = shared_owner ? g->block : g->routed;
+    if (!routed_already && !ds41_moe_route_one(g, m, l, il, token)) return false;
     const bool shared_here = !shared_owner || g->tp_rank == (il & 1u);
     /* sf-ablate(cuda): shared_queued, ds4_gpu_dsv41_shared_start, its TP shared balance and the ROCm selected-expert load are CUDA/ROCm-only; on Metal the shared expert always runs here */
     const bool shared_fused = shared_here &&
@@ -24095,7 +24104,7 @@ static bool ds41_moe_finish(ds41_gpu_graph *g, uint32_t il) {
 
 static bool ds41_moe(ds41_gpu_graph *g, const ds4_model *m,
                      const ds4_layer_weights *l, uint32_t il, uint32_t token) {
-    return ds41_moe_partial(g, m, l, il, token, g->tp_world == 2) && ds41_moe_finish(g, il);
+    return ds41_moe_partial(g, m, l, il, token, g->tp_world == 2, false) && ds41_moe_finish(g, il);
 }
 
 static bool ds41_graph_logits(ds41_gpu_graph *g, const ds4_model *m,
@@ -24521,16 +24530,33 @@ static bool ds41_route_batch(ds41_gpu_graph *g, const ds4_model *m,
     return true;
 }
 
+/* sf: 840 the router half of ds41_moe_batch: a selective sweep reads the
+ * ids before the layer's experts are delivered. */
+static bool ds41_moe_route_batch(ds41_gpu_graph *g, const ds4_model *m,
+                                 const ds4_layer_weights *l, uint32_t count) {
+    return ds41_matmul_batch(g->batch.route_logits, m, l->ffn_gate_inp, g->batch.norm, count, false) &&
+        ds41_route_batch(g, m, l, count);
+}
+
+static bool ds41_moe_experts_batch(ds41_gpu_graph *g, const ds4_model *m,
+                                   const ds4_layer_weights *l, uint32_t il, uint32_t count,
+                                   bool shared_owner, bool routed);
+
 static bool ds41_moe_batch(ds41_gpu_graph *g, const ds4_model *m,
                            const ds4_layer_weights *l, uint32_t il, uint32_t count,
                            bool shared_owner) {
+    return ds41_moe_experts_batch(g, m, l, il, count, shared_owner, false);
+}
+
+static bool ds41_moe_experts_batch(ds41_gpu_graph *g, const ds4_model *m,
+                                   const ds4_layer_weights *l, uint32_t il, uint32_t count,
+                                   bool shared_owner, bool routed) {
     ds41_prefill_row *b = &g->batch;
     const uint64_t gate_row = routed_expert_row_bytes(l->ffn_gate_exps);
     const uint64_t down_row = routed_expert_row_bytes(l->ffn_down_exps);
     /* sf-ablate(cuda): upstream's balance_shared (CUDA TP shared-expert balance, constant false on Apple) and its shared mask dropped; grouping kept as main */
     bool mid_f16 = false;
-    return ds41_matmul_batch(b->route_logits, m, l->ffn_gate_inp, b->norm, count, false) &&
-        ds41_route_batch(g, m, l, count) &&
+    return (routed || ds41_moe_route_batch(g, m, l, count)) &&
         ((shared_owner && g->tp_rank != (il & 1u)) ||
         (ds41_matmul_batch(b->shared_gate, m, l->ffn_gate_shexp, b->norm, count, true) &&
         ds41_matmul_batch(b->shared_up, m, l->ffn_up_shexp, b->norm, count, true) &&
@@ -24710,6 +24736,20 @@ static bool ds41_stream_row_tail(const ds41_gpu_graph *g, uint32_t n) {
         !getenv("DS4_METAL_DISABLE_V41_MEDIUM_SWEEP") && !getenv("DS4_METAL_DISABLE_V41_ROW_TAIL");
 }
 
+static uint32_t ds41_selective_sweep_max(void);
+
+/* sf: 840 (upstream 977ed6d, 95dcfa3, 8844e24) a 64-255-row first prompt
+ * runs as one selective SSD pass with the single-token kernels instead of
+ * token by token, where the explicit expert buffers can hold two layers.
+ * Appends stay token by token: with the 82GB cache warm, a sweep lost at
+ * every measured size from 64 to 192 rows (840 S2). */
+static bool ds41_short_grouped(const ds41_gpu_graph *g, uint32_t n) {
+    return !g->pos && n >= 64u && n < 256u && n <= g->prefill_cap && n <= ds41_selective_sweep_max() &&
+        g->streaming && g->tp_world == 1 && !g->quality && !g->encoder_resident &&
+        !g->image_count && g->streaming_prefill_bytes &&
+        !getenv("DS4_METAL_DISABLE_V41_SHORT_GROUPED");
+}
+
 static uint32_t ds41_prefill_count(const ds41_gpu_graph *g, uint32_t remaining) {
     /* TP batches use the bulk protocol; row-gate ablations stay token-major. */
     if (!ds41_tp_batch_enabled(g) || getenv("DS4_METAL_DISABLE_V41_LAYER_PREFILL")) return 1;
@@ -24736,6 +24776,7 @@ static uint32_t ds41_prefill_count(const ds41_gpu_graph *g, uint32_t remaining) 
 #endif
     if (ds41_tp_batch_enabled(g) && ds41_stream_row_tail(g, remaining)) return remaining;
     if (g->pos) minimum = warm_minimum;
+    if (remaining < minimum && ds41_short_grouped(g, remaining)) return remaining;
     if (remaining < minimum) return 1;
     /* Keep a medium SSD append in one layer sweep without changing its
      * 2048-row arithmetic partitions. Tiny tails retain the exact row path. */
@@ -25396,7 +25437,8 @@ static bool ds41_prefill_expert_buffers_init(const ds41_gpu_graph *g,
 
 static bool ds41_prefill_expert_read_start(ds41_prefill_expert_slot *slot,
                                           const ds4_model *m,
-                                          const ds4_layer_weights *l, uint32_t il) {
+                                          const ds4_layer_weights *l, uint32_t il,
+                                          const uint8_t *wanted) {
     if (slot->started || slot->owns_read_fd) return false;
     if (m->has_replica && !ds41_prefill_replica_unchanged(m)) {
         fprintf(stderr, "ds4: DS4_METAL_PREFILL_REPLICA changed after it was checked; prefill stops\n");
@@ -25421,8 +25463,12 @@ static bool ds41_prefill_expert_read_start(ds41_prefill_expert_slot *slot,
     }
     /* RAM first: only the experts the decode cache lacks go to disk. */
     if (!ds4_gpu_stream_prefill_copy_cached(&slot->table, slot->tensor[0], slot->tensor[1],
-                                            slot->tensor[2], slot->ready, &slot->ram_bytes))
+                                            slot->tensor[2], slot->ready, &slot->ram_bytes,
+                                            wanted))
         return false;
+    /* sf: 840 an expert nobody selected counts as delivered: no reader reads it. */
+    for (uint32_t e = 0; wanted && e < slot->table.n_total_expert; e++)
+        if (!wanted[e]) slot->ready[e] = 1;
     slot->read_fd = ds41_prefill_expert_open_nocache_fd(m->fd);
     slot->owns_read_fd = slot->read_fd >= 0;
     if (!slot->owns_read_fd) slot->read_fd = m->fd;
@@ -25447,6 +25493,69 @@ static bool ds41_prefill_expert_read_start(ds41_prefill_expert_slot *slot,
         slot->started++;
     }
     return true;
+}
+
+/* sf: 840 (upstream 977ed6d, 2c2efba) a one-tile sweep up to this many rows
+ * routes each layer first and delivers only the experts its rows selected:
+ * on a warm cache that is a few percent of what the whole layer reads.
+ * Not 2048: a +1500 append there read enough to lose the overlap of reads
+ * and compute, 3.5% slower than whole layers. */
+#define DS41_SELECTIVE_SWEEP_MAX 1024u
+
+static uint32_t ds41_selective_sweep_max(void) {
+    /* Read per sweep: tests flip it between sessions of one process. */
+    const char *v = getenv("DS4_METAL_V41_SELECTIVE_SWEEP_MAX");
+    if (!v) return DS41_SELECTIVE_SWEEP_MAX;
+    const long rows = strtol(v, NULL, 10);
+    return rows <= 0 ? 0u : rows > 2048 ? 2048u : (uint32_t)rows;
+}
+
+/* The router runs in the open batch, which then drains so the CPU can read
+ * the ids; the selected experts are delivered into the slot and bound, and
+ * the experts run in a new batch. The kernels are those of ds41_moe_batch. */
+static bool ds41_selective_deliver(ds41_gpu_graph *g, const ds4_model *m,
+                                   const ds4_layer_weights *l, uint32_t il, uint32_t count,
+                                   ds41_prefill_expert_slot *slot, bool poison, bool profile,
+                                   double t0) {
+    if (!ds4_gpu_end_commands()) return false;
+    const int32_t *selected = ds4_gpu_tensor_contents(g->batch.selected);
+    if (!selected) return false;
+    uint8_t wanted[DS4_MAX_EXPERT] = {0};
+    uint32_t distinct = 0;
+    for (uint32_t i = 0; i < count * DS4_N_EXPERT_USED; i++) {
+        const int32_t id = selected[i];
+        if (id < 0 || (uint32_t)id >= DS4_N_EXPERT) return false;
+        distinct += !wanted[id];
+        wanted[id] = 1;
+    }
+    const double t1 = profile ? now_sec() : 0;
+    if (!ds41_prefill_expert_read_start(slot, m, l, il, wanted) ||
+        !ds41_prefill_expert_read_join(slot)) return false;
+    /* Test only: overwrite what was not delivered, so a kernel that reads an
+     * unselected expert changes the output instead of reading stale bytes. */
+    for (uint32_t e = 0; poison && e < DS4_N_EXPERT; e++) if (!wanted[e]) {
+        const uint64_t per[3] = {slot->table.gate_expert_bytes, slot->table.gate_expert_bytes,
+                                 slot->table.down_expert_bytes};
+        for (unsigned j = 0; j < 3; j++) memset(slot->dst[j] + e * per[j], 0xFF, per[j]);
+    }
+    if (!ds4_gpu_stream_prefill_bind_layer(&slot->table, slot->tensor[0], slot->tensor[1],
+                                           slot->tensor[2]) ||
+        !ds4_gpu_begin_commands()) return false;
+    if (profile)
+        fprintf(stderr, "ds4: V4.1 prefill layer=%u selected=%u from RAM %.3f GiB, model %.3f GiB, "
+                "replica %.3f GiB route_drain=%.3f deliver=%.3f ms\n", il, distinct,
+                slot->ram_bytes / 1073741824.0, slot->model_bytes / 1073741824.0,
+                slot->replica_bytes / 1073741824.0, (t1 - t0) * 1000, (now_sec() - t1) * 1000);
+    return true;
+}
+
+static bool ds41_moe_selective(ds41_gpu_graph *g, const ds4_model *m,
+                               const ds4_layer_weights *l, uint32_t il, uint32_t count,
+                               ds41_prefill_expert_slot *slot, bool poison, bool profile) {
+    const double t0 = profile ? now_sec() : 0;
+    return ds41_moe_route_batch(g, m, l, count) &&
+        ds41_selective_deliver(g, m, l, il, count, slot, poison, profile, t0) &&
+        ds41_moe_experts_batch(g, m, l, il, count, false, true);
 }
 
 static bool ds41_prefill_expert_sweep_supported(uint32_t count,
@@ -25512,6 +25621,16 @@ static bool ds41_graph_prefill_sweep(ds41_gpu_graph *g, const ds4_model *m,
     const bool explicit_experts = ds41_prefill_expert_sweep_supported(total_count,
         allow_batch_hc, allow_batch_core, encoder_only, resume_encoder) &&
         ds41_prefill_expert_buffers_init(g, m, w, expert_slots);
+    const bool selective = explicit_experts && !wide && g->tp_world == 1 && !g->image_count &&
+        total_count <= ds41_selective_sweep_max();
+    const bool poison = selective && getenv("DS4_METAL_V41_SELECTIVE_SWEEP_POISON") != NULL;
+    /* sf: 840 a sweep S2 scheduled keeps the single-token kernels of the
+     * token-by-token path it replaces, also when the reserve cannot hold the
+     * explicit buffers and the layer is delivered whole.
+     * shortcut: that fallback is bitwise but 2x slower than token by token
+     * (150 rows: 16.5 s against 8.6); give the schedule a fit check if a
+     * cache setting ever leaves the reserve under two layers. */
+    const bool short_rows = total_count < 256u && ds41_short_grouped(g, total_count);
     bool ok = !g->streaming || (explicit_experts ? metal_graph_stream_map_decode_static_all(m, w) :
                                                   metal_graph_stream_map_token(m, w));
     if (m->has_replica && !explicit_experts && total_count >= 32u)
@@ -25519,7 +25638,7 @@ static bool ds41_graph_prefill_sweep(ds41_gpu_graph *g, const ds4_model *m,
                 "it reads only the model, not DS4_METAL_PREFILL_REPLICA\n", total_count);
     if (ok && explicit_experts) {
         fprintf(stderr, "ds4: V4.1 prefill reads experts into two explicit layer buffers\n");
-        ok = ds41_prefill_expert_read_start(&expert_slots[0], m, &w->layer[0], 0);
+        if (!selective) ok = ds41_prefill_expert_read_start(&expert_slots[0], m, &w->layer[0], 0, NULL);
     }
     metal_graph_stream_prepare_slot prepare = {0};
     for (uint32_t il = 0; ok && il < DS4_N_LAYER; il++) {
@@ -25537,7 +25656,9 @@ static bool ds41_graph_prefill_sweep(ds41_gpu_graph *g, const ds4_model *m,
         if (il == 2u) engram_prefetched = overlap_engram &&
             ds41_engram_prefetch_start(&engram_prefetch, g, 1, total_count);
         const double t0 = profile ? now_sec() : 0;
-        if (explicit_experts) {
+        if (explicit_experts && selective) {
+            /* Delivered inside the tile, once the router has run. */
+        } else if (explicit_experts) {
             ds41_prefill_expert_slot *slot = &expert_slots[il & 1u];
             ok = ds41_prefill_expert_read_join(slot) &&
                 ds4_gpu_stream_prefill_bind_layer(&slot->table,
@@ -25546,7 +25667,7 @@ static bool ds41_graph_prefill_sweep(ds41_gpu_graph *g, const ds4_model *m,
              * its slot becomes the destination of this next-layer read. */
             if (ok && il + 1u < DS4_N_LAYER)
                 ok = ds41_prefill_expert_read_start(&expert_slots[(il + 1u) & 1u],
-                                                    m, &w->layer[il + 1u], il + 1u);
+                                                    m, &w->layer[il + 1u], il + 1u, NULL);
             if (ok && profile)
                 fprintf(stderr, "ds4: V4.1 prefill layer=%u experts from RAM %.3f GiB, "
                         "model %.3f GiB, replica %.3f GiB\n", il, slot->ram_bytes / 1073741824.0,
@@ -25591,7 +25712,7 @@ static bool ds41_graph_prefill_sweep(ds41_gpu_graph *g, const ds4_model *m,
             const uint32_t count = end - off < chunk ? end - off : chunk;
             /* sf: 840 (upstream 5cbfdf9) a tail under 256 rows keeps the
              * single-token kernels it ran with as a separate decode-rate pass. */
-            const bool scalar = off >= prefix && count < 256u;
+            const bool scalar = short_rows || (off >= prefix && count < 256u);
             const bool batch_moe = allow_batch_moe && !scalar;
             const bool batch_attention = allow_batch_attention && !scalar;
             const bool batch_core = allow_batch_core && !scalar;
@@ -25678,7 +25799,28 @@ static bool ds41_graph_prefill_sweep(ds41_gpu_graph *g, const ds4_model *m,
                 row.block_list_mask = NULL;
                 ok = batch_attention ? ds41_graph_before_attention(&row, m, &w->layer[il], il) :
                     batch_moe ? ds41_graph_before_moe(&row, m, &w->layer[il], il) :
+                    selective ? ds41_graph_before_moe(&row, m, &w->layer[il], il) &&
+                        ds41_moe_route_one(&row, m, &w->layer[il], il, (uint32_t)tokens[off + t]) :
                     ds41_graph_layer(&row, m, &w->layer[il], il, tokens[off + t]);
+            }
+            /* sf: 840 (upstream 977ed6d) a short selective sweep routes every
+             * row with the single-token kernels, delivers the union of their
+             * experts once, then runs each row's experts: the kernels and their
+             * order per row are those of the token-by-token path. */
+            if (ok && selective && !batch_hc && !batch_attention && !batch_moe) {
+                const ds4_layer_weights *l = &w->layer[il];
+                ok = ds41_selective_deliver(g, m, l, il, count, &expert_slots[il & 1u], poison,
+                                            profile, profile ? now_sec() : 0);
+                for (uint32_t t = 0; ok && t < count; t++) {
+                    row.pos = start + t;
+#define DS41_USE_SEL_ROW(name, width) row.name = g->rows_view[t].name;
+                    DS41_PREFILL_ROWS(DS41_USE_SEL_ROW)
+#undef DS41_USE_SEL_ROW
+                    row.block_list_mask = NULL;
+                    ok = ds41_moe_partial(&row, m, l, il, (uint32_t)tokens[off + t], false, true) &&
+                        ds41_moe_finish(&row, il) &&
+                        ds41_graph_after_moe(&row, m, l, il + 1u == DS4_N_LAYER);
+                }
             }
             if (ok && batch_attention) {
                 const ds4_layer_weights *l = &w->layer[il];
@@ -25728,7 +25870,9 @@ static bool ds41_graph_prefill_sweep(ds41_gpu_graph *g, const ds4_model *m,
                 }
             }
             if (ok && batch_moe) {
-                ok = ds41_moe_batch(g, m, &w->layer[il], il, count, false);
+                ok = selective ? ds41_moe_selective(g, m, &w->layer[il], il, count,
+                                                    &expert_slots[il & 1u], poison, profile) :
+                    ds41_moe_batch(g, m, &w->layer[il], il, count, false);
                 DS41_STAGE("shared/routed ffn");
                 if (ok && batch_hc) {
                     ok = ds4_gpu_add_tensor(active.block, active.routed, active.shared, count * DS4_N_EMBD) &&

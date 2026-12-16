@@ -217,7 +217,7 @@ int ds4_gpu_stream_prefill_bind_layer(
 int ds4_gpu_stream_prefill_copy_cached(
         const ds4_gpu_stream_expert_table *table,
         ds4_gpu_tensor *gate, ds4_gpu_tensor *up, ds4_gpu_tensor *down,
-        uint8_t *ready, uint64_t *bytes);
+        uint8_t *ready, uint64_t *bytes, const uint8_t *wanted);
 int ds4_gpu_stream_prefill_copy_wait(void);
 /* Reset only the prompt-local eviction heuristic.  The resident SSD expert
  * cache itself is intentionally kept warm across sessions. */

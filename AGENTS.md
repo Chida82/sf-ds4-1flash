@@ -181,8 +181,9 @@ first sweep runs token by token at the decode rate. Batched and token-major
 kernels round differently, so the schedule decides the output. It follows
 upstream's except for appends: upstream runs any append under 1024 tokens
 token by token once the session holds context and the cache has half the
-experts (7680 slots), which `80GB` and `82GB` both pass. Here a sweep costs
-about 6.3 s whatever its length and a token 31 ms, at 2K and 8K of context,
+experts (7680 slots), which `80GB` and `82GB` both pass. Here a sweep cost
+about 6.3 s whatever its length (whole-layer reads, before `840`'s selective
+delivery below) and a token 31 ms, at 2K and 8K of context,
 so since `770` single-box streaming keeps the 256-token minimum for appends
 too. A 1000-token chat turn takes 7 s instead of 33, and the harness
 `append +300` +52%. `DS4_METAL_V41_WARM_APPEND_MIN=1024` restores upstream's
@@ -203,8 +204,27 @@ single-token kernels it would have run afterwards, so its arithmetic is
 unchanged. The decode cache is then seeded from the last whole tile too:
 a cold 2300-token prompt went from 19.1 to 12.6 s, and the first generated
 token costs 0.15 s more, since the tail no longer warms the cache
-(`DS4_METAL_DISABLE_V41_ROW_TAIL=1`, `make test-deepseek41-row-tail`). Since
-`60-prefill-sweeps`:
+(`DS4_METAL_DISABLE_V41_ROW_TAIL=1`, `make test-deepseek41-row-tail`).
+
+Since `840` (upstream `977ed6d`, `95dcfa3`, `2c2efba`, rewritten on the
+explicit buffers below), a one-tile sweep of up to 1024 rows routes each
+layer first and reads only the experts its rows selected
+(`ds41_selective_deliver`). 64 rows select 21-27% of a layer's experts and
+512 rows about half, and on a warm cache a chat-sized append needs 4-25% of
+what a whole layer read: `append +300` went from 6.2 to 2.6 s and a cold
+512-token prompt from 11.6 to 8.0 s, bitwise. Above 1024 rows the whole
+layer is read while the previous one computes: 2048 measured 3.5% slower on
+`append +1500`. `DS4_METAL_V41_SELECTIVE_SWEEP_MAX` sets the limit (0: whole
+layers). A session's first prompt of 64-255 tokens is one such pass with the
+single-token kernels instead of token by token, so its output is unchanged:
++17-20% at 96-150 tokens, and the first generated token about 100 ms later
+(`DS4_METAL_DISABLE_V41_SHORT_GROUPED=1`). Appends under 256 tokens stay
+token by token: grouped, as upstream does, they were 6-27% slower here.
+`make test-deepseek41-selective-sweep` compares both with whole-layer
+delivery while every undelivered expert is overwritten
+(`DS4_METAL_V41_SELECTIVE_SWEEP_POISON`), so a read of one would show.
+
+Since `60-prefill-sweeps`:
 - a 3072-8191-token remainder runs as one wide sweep when its last partial
   tile is one the plain schedule would batch anyway (0 rows, or at least the
   warm minimum: 256, 1024 in upstream), so 3.5K and 7.5K prompts pay one sweep instead of two;
