@@ -12,7 +12,7 @@ Rules for every task:
 
 ## 1. Gate, setup, S0
 
-- [ ] 1.1 Gate: `830` archived or closed; `780` and `790` still carry their on-hold line.
+- [x] 1.1 Gate: `830` archived or closed; `780` and `790` still carry their on-hold line. Result: 830 archived 2026-12-16; 780/790 on hold.
 - [x] 1.2 Worktrees `.claude/worktrees/840` (branch `840-v41-short-prompt-selective` from `main`) and `.claude/worktrees/840-base` (detached `main`). `make`, `make test`: baseline counts. Result: `840` stacked on `850` (not on `main`); A for the harness is the `850` tree.
 - [x] 1.3 Tool step (design D5): kinds `tail` and `append-small` in `speed-bench/ab_bench.py` `KINDS`, and the README line. A/A run on `840-base` with those kinds (timing: ask first). Verify: exit 0, both headlines printed. Result: kinds `tail` (2300) and `append-small` (5000 + 150) in `KINDS` and the README; no A/A run, both headlines printed by the 2.4 run.
 - [ ] 1.4 `780`'s count (no timing): with the prefill profile, distinct selected experts per layer for one-tile sweeps of 64, 150, 300, 512 and 1000 rows on 1214. Table here; it sets S3's expected gain.

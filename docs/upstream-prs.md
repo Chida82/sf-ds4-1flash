@@ -258,9 +258,9 @@ grouped into the changes that evaluate them against this child (`800`):
 
 | Commit | Subject | Verdict |
 |---|---|---|
-| `4dd489e` | carry the last partial tile in the same SSD pass | adopt -> 850: bitwise, cold 10000 27.2 -> 22.8 s (perf-record, 850) |
-| `86800a7` | two reusable Metal layers (`ds4_gpu_stream_layers`) | candidate -> 850 (this child's `100`/`268` explicit buffers) |
-| `008c516` | reuse cached experts during prefill | candidate -> 850 (this child's cache blit of `100`) |
+| `4dd489e` | carry the last partial tile in the same SSD pass | adopt -> 850: bitwise, ttft 10000 +21.2% (perf-record, 850) |
+| `86800a7` | two reusable Metal layers (`ds4_gpu_stream_layers`) | candidate, 850 S2 deferred (this child's `100`/`268` explicit buffers) |
+| `008c516` | reuse cached experts during prefill | candidate, 850 S2 deferred (this child's cache blit of `100`) |
 | `2c2efba` | MXFP4 limit 2048, lookahead cap 256 | candidate -> 850 (Q2 part -> 840) |
 | `da02932` | lookahead over the full MoE duration | history: 830 measured upstream's read-ahead at 0.98x decode on 1214 |
 | `cabeccf` | forecast for token-major prompt steps | history: 830 measured upstream's read-ahead at 0.98x decode on 1214 |

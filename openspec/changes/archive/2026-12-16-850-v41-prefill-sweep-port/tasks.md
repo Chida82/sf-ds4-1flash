@@ -25,12 +25,12 @@ Rules for every task:
 
 ## 3. S2: delivery gate (timing: ask first)
 
-- [ ] 3.1 Find upstream `2c2efba`'s per-layer prefill timing output (env or stderr). Result: the variable and the line format.
-- [ ] 3.2 Design D4 runs: both builds, cold 5000 and 10000, evict + warm before each, three runs. Table of median per-layer wait for experts.
-- [ ] 3.3 Gate: upstream lower by more than 10% → stop here and report to the owner with a proposal for a delivery port as its own change. Otherwise record `86800a7` and `008c516` as `history` with the table.
+- [ ] 3.1 Find upstream `2c2efba`'s per-layer prefill timing output (env or stderr). Result: the variable and the line format. Deferred at archive (2026-12-16): not run; the per-layer delivery comparison with upstream would be its own change.
+- [ ] 3.2 Design D4 runs: both builds, cold 5000 and 10000, evict + warm before each, three runs. Table of median per-layer wait for experts. Deferred at archive (2026-12-16): not run; the per-layer delivery comparison with upstream would be its own change.
+- [ ] 3.3 Gate: upstream lower by more than 10% → stop here and report to the owner with a proposal for a delivery port as its own change. Otherwise record `86800a7` and `008c516` as `history` with the table. Deferred at archive (2026-12-16): not run; the per-layer delivery comparison with upstream would be its own change.
 
 ## 4. Close
 
-- [ ] 4.1 Kept S1: final review pass, rerun 2.3/2.4 if runtime code changed; parity oracle from StarForge (`SF_PARITY_FLAGS=--ssd-streaming tools/parity-check.sh sf-ds4-1flash`). STOP if red.
-- [ ] 4.2 Docs: `AGENTS.md` prefill bullets (the last-tile pass, its switch and test), `speed-bench/perf-record.md` section `## 850 last tile in the same pass, delivery against upstream (<date>)`, `docs/upstream-prs.md` lines for `4dd489e`, `86800a7`, `008c516`, `2c2efba` (Q2 part -> `840`).
-- [ ] 4.3 Report to the owner. Nothing committed.
+- [x] 4.1 Kept S1: final review pass, rerun 2.3/2.4 if runtime code changed; parity oracle from StarForge (`SF_PARITY_FLAGS=--ssd-streaming tools/parity-check.sh sf-ds4-1flash`). STOP if red. Result: review done with the stack; parity oracle run on `main` after the merge (report of 2026-12-16).
+- [x] 4.2 Docs: `AGENTS.md` prefill bullets (the last-tile pass, its switch and test), `speed-bench/perf-record.md` section `## 850 last tile in the same pass, delivery against upstream (<date>)`, `docs/upstream-prs.md` lines for `4dd489e`, `86800a7`, `008c516`, `2c2efba` (Q2 part -> `840`). Result: AGENTS last-tile paragraph, perf-record `## 850 last tile in the same pass`, `4dd489e` -> adopt; `86800a7`/`008c516` stay candidates (S2 not run).
+- [x] 4.3 Report to the owner. Nothing committed. Result: reported in the night report of 2026-12-16; committed on the owner's request.
