@@ -50,7 +50,7 @@ figures are in the named section.
 | Dual-drive prefill in upstream ds4 through its mmap path (`190` approach A: up warmed from the copy, GPU binds up from the copy's mapping) | Bitwise identical and the page-in waits vanish, but the routed `up` stage runs about 2x slower from the copy's mapping (cause not traced) and prefill loses 13-38% against original ds4. | Dual-drive port to upstream ds4 |
 | GPU keep-alive for the whole decode token (`220` S1: the TP keep-alive kernel, one threadgroup, 1 ms bursts back to back on its own queue) | During decode the GPU is already at its top clock and 100% active at Nominal, and at the same clock and watts as without it at Heavy: decode -1.6% at Nominal and -2.0%/-1.8% at Heavy (CIs below zero). The kernel only takes ALU time from the decode. Argodrive found the same for its continuous mode; its gain came from a keep-alive only while the CPU waits on reads. | Decode keep-alive after 210 |
 | CPU keep-alive during decode (`220` S2: one user-interactive thread spinning with `yield` for the whole token) | The decode thread already spins on the Super cluster at its top clock; the spinner lands there too and takes package power from the GPU: decode -0.4% at Nominal, -1.7%/-2.6% at Heavy (CIs below zero) with GPU 15.5 W against 16.5 W at the same clock. Argodrive's gain came from a cluster that was not at its top. | Decode keep-alive after 210 |
-| Lending the prefill reserve to the expert cache between sweeps (`230` S1: one slab of 767 slots allocated after a sweep, released before the next) | decode +0.6%/+2.3% (CIs touching zero), but the first token after an 8192 prefill went 753 -> 1208 ms (CI below zero): the 200 ms allocation sits at the end of the sweep, and the shrink drops 767 entries per sweep. A retry needs the allocation off the critical path and a slab that survives sweeps. | Expert cache growth after 225 |
+| Lending the prefill reserve to the expert cache between sweeps (`230` S1: one slab of 767 slots allocated after a sweep, released before the next) | decode +0.6%/+2.3% (CIs touching zero), but the first token after an 8192 prefill went 753 -> 1208 ms (CI below zero): the 200 ms allocation sits at the end of the sweep, and the shrink drops 767 entries per sweep. A retry needs the allocation off the critical path and a slab that survives sweeps. `860` retried it as upstream `bc6d1c6` does (slabs allocated lazily during decode, returned at the next sweep): decode +4.4%/+2.5% (CIs crossing zero, decode hit rate 0.903 -> 0.905), first token after a sweep 12-34% slower (CIs below zero). | Expert cache growth after 225; 860 prefill reserve lent to decode |
 | Decode miss reads through an uncached descriptor (`240`, `F_NOCACHE` on a second fd for the pread pool) | Closed at its gate on `225`'s evidence, not run: the file cache serves 20-28% of today's decode miss reads at about half the drive's time, so the estimate is decode about -0.8% and appends worse. The memory it returns pays only if it becomes cache slots, and `230` S1, the lever that would take it, was dropped. A retry needs that consumer first. | Memory levers |
 | Reading `DS4_*` switches once per process (`280` S1: `getenv` redirected to a snapshot of the `DS4_*` entries) | The `130` profile had `getenv` at 0.5% of decode on the main thread, but two pooled invocations against `main` measured decode 2048 +0.13% (CI across zero) and decode 8192 -0.29% (CI below zero). The lookups are not on the path that sets the token rate. | DS4_* switches classified and reported |
 | Judging a kernel from back-to-back single timeline runs | Thermal drift is larger than the effect: the same baseline read 29 and 39 ms per dispatch. Use the harness's sections mode. | Prefill routed experts after 80 |
@@ -2887,6 +2887,39 @@ guard-decode --bitwise`, 1800 s, 14 pairs:
 | guard decode 2500 (one pair) | 34.6 | 34.8 | +0.4% | |
 
 Not kept.
+
+## 860 prefill reserve lent to decode (2026-12-16)
+
+Port of upstream `bc6d1c6`: a decode token lends the idle prefill reserve
+(7.12 GiB) to the expert cache as extra slots, allocated lazily and locked
+as claimed, in slabs never shared with permanent slots; the next sweep
+synchronizes, clears the borrowed entries, unlocks their pages and frees
+their slabs before it allocates its explicit buffers. S0: those buffers
+are allocated per sweep and freed at its end (`ds41_prefill_expert_buffers_free`),
+so the reserve is idle between sweeps. The child keeps every owned slab in
+the residency set of `40`, which upstream does not have: the first port left
+the returned slabs in it, and upstream's model-less test caught them as
+retained buffers; removing them from the set fixed it. Switch test
+(`DS4_METAL_DISABLE_V41_DECODE_RESERVE_LEND`) bitwise at 511 and 2047.
+
+Harness, A = `main` (`800` tree), B = `860`, `--kinds decode,append,
+append-medium,cold-5000 --guards guard-decode --bitwise --cache-policy-change`,
+1800 s, 4 pairs per kind, thermal Nominal:
+
+| metric | A | B | gain | 95% CI |
+|---|---:|---:|---:|---|
+| decode 2048 (t/s) | 31.4 | 32.2 | +4.4% | -1.1 .. +6.4 |
+| decode 8192 (t/s) | 31.7 | 32.5 | +2.5% | -1.0 .. +4.5 |
+| first token 8192 (ms) | 188.0 | 214.9 | -12.4% | -25.8 .. -9.3 |
+| first token 7500, after +2500 (ms) | 160.5 | 245.4 | -33.9% | -44.1 .. -23.8 |
+| first token 10500, after +3000 (ms) | 166.3 | 235.2 | -32.6% | -43.9 .. -21.7 |
+| append +300 / +1500 / +2500 / +3000 | | | -0.8 / -0.5 / -0.2 / +0.2% | all crossing zero |
+| ttft 5000 | 12.7 | 12.7 | +0.1% | -0.3 .. +0.5 |
+
+The decode hit rate barely moves (0.903 -> 0.905 over 256 tokens), so the
+decode gain is not established, while the first token after every sweep
+pays the lazy allocation (the design's gate: no first-token interval wholly
+below zero). Not kept; the branch `860-v41-reserve-lend` holds the port.
 
 ## Adding a row
 

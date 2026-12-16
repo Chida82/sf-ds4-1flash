@@ -264,7 +264,7 @@ grouped into the changes that evaluate them against this child (`800`):
 | `2c2efba` | MXFP4 limit 2048, lookahead cap 256 | candidate -> 850 (Q2 part -> 840) |
 | `da02932` | lookahead over the full MoE duration | history: 830 measured upstream's read-ahead at 0.98x decode on 1214 |
 | `cabeccf` | forecast for token-major prompt steps | history: 830 measured upstream's read-ahead at 0.98x decode on 1214 |
-| `bc6d1c6` | lend the prefill reserve to the decode cache | candidate -> 860 |
+| `bc6d1c6` | lend the prefill reserve to the decode cache | history: 860 measured the first token after a sweep 12-34% slower, decode gain not established |
 | `f45833a` | predict the next layer for short prompts | candidate -> 840 |
 | `5cbfdf9` | 32-255-row tails with single-token kernels while the layer is present | adopt -> 840: bitwise, ttft 2300 +52%, first token +155 ms (perf-record, 840) |
 | `977ed6d` | group single-row routes for 96-255 rows | candidate -> 840 |
