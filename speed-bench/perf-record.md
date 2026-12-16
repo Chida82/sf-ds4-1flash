@@ -3071,6 +3071,64 @@ thermal Nominal, tokens and logits identical.
 
 The other first-token columns cross zero.
 
+## 870 upstream f9d70f7 against this child on 1214 (2026-12-16)
+
+U2 is upstream `f9d70f7`, 40 commits after `800`'s U1 `2c2efba`; C is
+`main` at `9a3bc422` (before `840`), with an `840` column on the short
+table. Same machine, 1214 GGUF, README protocol (`readme_bench.py`, three
+runs after the cool-down, 80GB cache):
+
+```sh
+python3 speed-bench/readme_bench.py sweep --ds4 <up-f9d70f7> --columns ds4,sf --runs 3
+python3 speed-bench/readme_bench.py short --ds4 <up-f9d70f7> --columns ds4,sf --runs 3
+python3 speed-bench/readme_bench.py short --columns sf --runs 3        # from the 840 tree
+python3 speed-bench/readme_bench.py sweep --ds4 <up-2c2efba> --columns ds4 --runs 3
+```
+
+U2 differed from `800`'s recorded U1 by more than 3% on prefill 4096
+(+7.4%) and steady decode 32768 (-4.8%), so U1 was rerun the same evening
+(fourth command) and the table uses that pair. The rerun U1 is 1.2% above
+`800`'s on prefill 4096 and 3.0% below on decode 32768.
+
+| Metric | U1 `2c2efba` | U2 `f9d70f7` | C `main` | U2 vs U1 | C vs U2 |
+|---|---:|---:|---:|---:|---:|
+| prefill 2048 t/s | 190.6 | 192.6 | 181.4 | +1.0% | -5.8% |
+| prefill 4096 t/s | 248.4 | 263.7 | 319.7 | +6.2% | +21.2% |
+| prefill 8192 t/s | 330.0 | 327.5 | 480.7 | -0.8% | +46.8% |
+| prefill 16384 t/s | 477.4 | 458.9 | 620.5 | -3.9% | +35.2% |
+| prefill 32768 t/s | 606.2 | 602.4 | 736.6 | -0.6% | +22.3% |
+| steady decode 2048 t/s | 24.3 | 24.6 | 33.9 | +1.2% | +37.8% |
+| steady decode 8192 t/s | 26.6 | 26.4 | 32.6 | -0.8% | +23.5% |
+| steady decode 32768 t/s | 22.3 | 21.9 | 32.0 | -1.8% | +46.1% |
+| first token 2048 ms | 715 | 703 | 135 | noise | 5.2x |
+| first token 8192 ms | 296 | 321 | 128 | noise | 2.5x |
+
+| Short (seconds, ms) | U2 `f9d70f7` | C `main` | `840` | C vs U2 | `840` vs U2 |
+|---|---:|---:|---:|---:|---:|
+| ttft 512 s | 7.4 | 12.0 | 8.1 | -38% | -9% |
+| first token 512 ms | 547 | 144 | 140 | 3.8x | 3.9x |
+| append +512 at 512 s | 19.4 | 6.9 | 3.4 | 2.8x | 5.7x |
+| append +512 at 1024 s | 18.7 | 6.6 | 3.3 | 2.8x | 5.7x |
+| first token after the 1024 append ms | 38 | 135 | 131 | 3.5x slower | 3.4x slower |
+
+First-token columns spread 35-44% between runs (worst metric of both
+columns): read them as orders of magnitude. The sweep's 2300 and 10000-token
+scenarios are not in either table: C's figures there are the harness
+medians of `840` (ttft 2300 12.6 s) and `850` (ttft 10000 22.8 s), not this
+protocol, and upstream has none.
+
+Upstream did not move on one box: by reading, every Metal-side commit in
+the range is gated by `tp_world == 2` or `!g->streaming` (`1c3a838`,
+`788cb74`, `7126512`, `e8a00e4`, `add43a8`, `8a70d84`), and the table
+agrees within 4% except prefill 4096. That one is +6.2% in all three runs
+(258-279 against 248-250) and no commit in the range reaches the path; it
+is recorded, not explained. C leads from 4096 tokens up and in decode
+(+23-46%), as at `800`. U2 leads at one 2048 tile (-5.8%, as U1 by -5.4%)
+and on the 512-token prompt, where `840` closes most of the gap (12.0 ->
+8.1 s against 7.4). Upstream's appends run token by token: 19 s for +512,
+with a 38 ms first token afterwards; here a sweep, 3.4 s with `840`, and a
+first token of about 130 ms on a cache the sweep did not warm.
+
 ## Adding a row
 
 1. `SF_PARITY_FLAGS=--ssd-streaming tools/parity-check.sh sf-ds4-1flash` from
