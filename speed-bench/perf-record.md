@@ -22,6 +22,7 @@ figures are in the named section.
 
 | Idea | Why it does not help here | Section |
 |---|---|---|
+| GPU route forecast with read-ahead hints in decode (upstream `a646358`, `da02932`, `cabeccf`, change `830`) | Upstream's own build loses with it on 1214: decode with `DS4_METAL_V41_SSD_LOOKAHEAD=1` against `=0`, 4 A B B A pairs, median ratio 0.980 at 2048 and 0.976 at 8192, against a port gate of 1.02. This child's decode is 22-35% faster than upstream's already (`800`). | 830 decode read-ahead |
 | Decode Q8 matvecs: rows per threadgroup (NR0 1/2/4), output exact | The gap to the vocabulary head's 605 GB/s comes from NSG and dispatch size. Changing NSG changes the summation order. The best row mix predicted 0.16 ms per token and measured decode 2048 -0.57% (CI below zero). | Decode kernels after 70 |
 | Long decode index rows scored from bf16 keys (upstream `64ceeea`, change `740`) | Bitwise and ported, but neutral: after 40000 / 72000 tokens the steady decode stayed within 0.3% of `690`'s over clean A B B A pairs, while the copy costs 256 bytes per index key. The scorer is not on the critical path at these lengths. | 690 long-context index |
 | Untracked model views and narrow copies (upstream `890898c`/`9fe88cd`, change `710`) | Bitwise and decode-neutral (ABBA, 32 pairs: +0.3% / -0.1%). With a fixed start state (`purge`, then every static tensor read; 3 rounds, each change switched on one binary) the prefill to 2048 and the +300 append were unchanged, and the +2952 medium-sweep append took 1% longer: 7.55-7.64 s tracked, 7.59-7.72 s untracked. No gain to pay for it. | Sync b3f5018 |
@@ -2837,6 +2838,22 @@ and is unchanged, as are the `short` shapes (whole sweeps already).
 S2 (grouped short prompts) and S3 (selective delivery, upstream's 7.3 s
 against 11.0 s here on a cold 512) need upstream's selective layer reads,
 which this child does not have; they stay open.
+
+## 830 decode read-ahead (2026-12-16, S0)
+
+Gate measurement only, on upstream `2c2efba` (`ds4-bench`, 1214, `82GB`,
+`--ctx-start 2048 --ctx-max 8192 --step-incr 6144 --gen-tokens 256`), read-
+ahead forced on (`DS4_METAL_V41_SSD_LOOKAHEAD=1`) and off (`=0`), order
+1 0 0 1 1 0 0 1, 45 s between runs. Steady decode, t/s:
+
+| ctx | on | off | median on/off |
+|---|---|---|---:|
+| 2048 | 24.64 24.96 24.67 24.95 | 25.40 25.68 25.01 25.23 | 0.980 |
+| 8192 | 25.34 25.81 25.71 25.42 | 25.01 26.21 26.22 26.18 | 0.976 |
+
+The first token after the prompt was unchanged (700 against 722 ms at 2048,
+351 against 338 at 8192). Below the 1.02 gate: the change closes without a
+port (tasks 1.3 and group 2 not run).
 
 ## Adding a row
 

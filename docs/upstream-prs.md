@@ -251,7 +251,7 @@ into `ds4.h`, `ds4_eval.c`, `ds4_bench.c` and the tests. The rest:
 | `7210626`, `973255f` | perplexity scorer help and partial-input warning | adopt | CLI text and one warning; the README example runs this child's binary |
 | `a49e644` | Encode low V4.1 reasoning effort as level 50 | not reachable | `610` maps `low` to level 25 and no frontend produces `DS4_THINK_LOW` |
 | `3df94e1` | overlap V4.1 Q2 demand reads with the shared expert | already here | `132`/`210`: the router batch is committed alone and the shared expert runs on the GPU while the CPU reads the ids and starts the misses. The commit also depends on `a646358`'s `forecast_enabled` |
-| `a646358` | read ahead for V4.1 experts during disk-bound decode | candidate, not ported | the next layer's router on the GPU, then `F_RDADVISE` for up to four cold guesses, gated by recent physical reads. The CPU and int8 guesses of `145`/`170` lost 2.1% and 0.7% (rejected ideas), but a GPU guess costs less. About 180 lines on decode code this child restructured (`30`, `145`): a port with its own A/B |
+| `a646358` | read ahead for V4.1 experts during disk-bound decode | history (830) | the next layer's router on the GPU, then `F_RDADVISE` for up to four cold guesses, gated by recent physical reads. The CPU and int8 guesses of `145`/`170` lost 2.1% and 0.7% (rejected ideas), but a GPU guess costs less. Not ported: `830` measured upstream's own build at 0.98x decode with it on (perf-record, 830) |
 
 Upstream commits after the sync (`9954874..2c2efba`, plus `a646358` above),
 grouped into the changes that evaluate them against this child (`800`):
@@ -262,8 +262,8 @@ grouped into the changes that evaluate them against this child (`800`):
 | `86800a7` | two reusable Metal layers (`ds4_gpu_stream_layers`) | candidate -> 850 (this child's `100`/`268` explicit buffers) |
 | `008c516` | reuse cached experts during prefill | candidate -> 850 (this child's cache blit of `100`) |
 | `2c2efba` | MXFP4 limit 2048, lookahead cap 256 | candidate -> 850 (Q2 part -> 840) |
-| `da02932` | lookahead over the full MoE duration | candidate -> 830 |
-| `cabeccf` | forecast for token-major prompt steps | candidate -> 830 |
+| `da02932` | lookahead over the full MoE duration | history: 830 measured upstream's read-ahead at 0.98x decode on 1214 |
+| `cabeccf` | forecast for token-major prompt steps | history: 830 measured upstream's read-ahead at 0.98x decode on 1214 |
 | `bc6d1c6` | lend the prefill reserve to the decode cache | candidate -> 860 |
 | `f45833a` | predict the next layer for short prompts | candidate -> 840 |
 | `5cbfdf9` | 32-255-row tails with single-token kernels while the layer is present | adopt -> 840: bitwise, ttft 2300 +52%, first token +155 ms (perf-record, 840) |

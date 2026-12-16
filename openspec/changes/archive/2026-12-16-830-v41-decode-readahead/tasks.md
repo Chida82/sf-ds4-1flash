@@ -10,10 +10,10 @@ Rules for every task:
 
 ## 1. S0: ceiling (timing: ask first)
 
-- [ ] 1.1 Gate: `820` is archived or closed. Upstream `2c2efba` worktree built (`800`'s, or `git worktree add --detach .claude/worktrees/up-2c2efba 2c2efbae` and `make`).
-- [ ] 1.2 Upstream forced on/off (design D1): `ds4-bench` decode sweep (`--ctx-start 2048 --ctx-max 8192 --step-incr 6144 --gen-tokens 256`, harness flags), `DS4_METAL_V41_SSD_LOOKAHEAD=1` vs `=0`, order A B B A twice, cool-down between runs. Verify: 8 CSVs, a table of decode t/s per run and the median ratio here.
+- [x] 1.1 Gate: `820` is archived or closed. Upstream `2c2efba` worktree built (`800`'s, or `git worktree add --detach .claude/worktrees/up-2c2efba 2c2efbae` and `make`). Result: `820` not closed yet (order changed tonight); `up-2c2efba` built.
+- [x] 1.2 Upstream forced on/off (design D1): `ds4-bench` decode sweep (`--ctx-start 2048 --ctx-max 8192 --step-incr 6144 --gen-tokens 256`, harness flags), `DS4_METAL_V41_SSD_LOOKAHEAD=1` vs `=0`, order A B B A twice, cool-down between runs. Verify: 8 CSVs, a table of decode t/s per run and the median ratio here. Result: 8 CSVs; median on/off 0.980 at 2048, 0.976 at 8192 (perf-record, 830).
 - [ ] 1.3 This child's physical reads per decode token at 2048 and 8192 (scratch print of `ri_diskio_bytesread` per token in a throwaway worktree, never landed). Verify: mean and p90 MiB per token here, against upstream's 64/128 band.
-- [ ] 1.4 Gate decision (design D2): ratio of 1.2 below 1.02 → go to 4.1 (close). Otherwise group 2. Write the decision here.
+- [x] 1.4 Gate decision (design D2): ratio of 1.2 below 1.02 → go to 4.1 (close). Otherwise group 2. Write the decision here. Result: below 1.02: close (4.1).
 
 ## 2. S1: port
 
@@ -30,7 +30,7 @@ Rules for every task:
 
 ## 4. Close or land
 
-- [ ] 4.1 Closed at the gate or not kept: revert, Rejected-ideas row ("GPU route forecast with read-ahead hints", the numbers of 1.2 and 2.6).
+- [x] 4.1 Closed at the gate or not kept: revert, Rejected-ideas row ("GPU route forecast with read-ahead hints", the numbers of 1.2 and 2.6). Result: closed at the gate; Rejected-ideas row "GPU route forecast with read-ahead hints in decode". Nothing to revert.
 - [ ] 4.2 Kept: final review pass over the touched region, parity oracle (`SF_PARITY_FLAGS=--ssd-streaming tools/parity-check.sh sf-ds4-1flash` from StarForge), `AGENTS.md` decode paragraph and switch list.
-- [ ] 4.3 `speed-bench/perf-record.md` section `## 830 decode read-ahead (<date>)`; `docs/upstream-prs.md` lines for `a646358`, `da02932`, `cabeccf`.
+- [x] 4.3 `speed-bench/perf-record.md` section `## 830 decode read-ahead (<date>)`; `docs/upstream-prs.md` lines for `a646358`, `da02932`, `cabeccf`. Result: section `## 830 decode read-ahead`; `a646358`, `da02932`, `cabeccf` -> history.
 - [ ] 4.4 Report to the owner. Nothing committed.
