@@ -2954,6 +2954,31 @@ env 96), 24 pairs: decode 2048 +0.8% (-0.7 .. +2.2), decode 8192 +0.5%
 temperature preflight after the switch test, the second by a missing model
 link in the A tree; the run above is the third.
 
+## Night stack against main (2026-12-16)
+
+The kept changes of the night together (`f0284cb3` wired-lag fix, `850`,
+`840` S1, `810`), tip `b30a128d`, against `main` + docs (`800` tree):
+`--kinds decode,cold-2500,cold-5000,cold-10000,append,tail --guards
+guard-16896,guard-decode --bitwise --cache-policy-change`, 3300 s, 48 pairs,
+thermal Nominal, tokens and logits identical.
+
+| metric | main | stack | gain | 95% CI |
+|---|---:|---:|---:|---|
+| decode 2048 (t/s) | 33.1 | 34.1 | +2.9% | +1.6 .. +5.0 |
+| decode 8192 (t/s) | 33.4 | 34.1 | +1.8% | +1.0 .. +3.2 |
+| ttft 2300 (s) | 19.1 | 12.3 | +55.2% | +53.1 .. +57.4 |
+| first token 2300 (ms) | 29.5 | 168.1 | -82.2% | -83.9 .. -82.1 |
+| ttft 2500 (s) | 11.7 | 11.6 | +0.1% | -0.2 .. +0.3 |
+| ttft 5000 (s) | 12.3 | 12.3 | +0.1% | -0.1 .. +0.2 |
+| ttft 10000 (s) | 21.2 | 17.1 | +24.0% | +23.8 .. +24.4 |
+| append +300 (s) | 6.02 | 6.03 | +0.1% | -0.9 .. +0.5 |
+| append +1500 (s) | 6.15 | 6.03 | +2.0% | +1.7 .. +3.0 |
+| guard ttft 16896 (one pair) | 29.4 | 23.8 | +23.6% | |
+| guard decode 2500 (one pair) | 34.5 | 34.9 | +1.2% | |
+| e2e (estimate) | 57.9 | 56.3 | +2.9% | |
+
+The other first-token columns cross zero.
+
 ## Adding a row
 
 1. `SF_PARITY_FLAGS=--ssd-streaming tools/parity-check.sh sf-ds4-1flash` from
