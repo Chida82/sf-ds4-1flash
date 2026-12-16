@@ -373,10 +373,12 @@ bundle; isolated probes traced none of it to the copies, the rows4 scorer or
 the smaller cache (perf-record, First token after the b3f5018 sync).
 
 `DS4_METAL_STREAMING_EXPERT_HOTNESS_DECAY_TOKENS=N` (`230`) sets the
-expert cache's hotness decay interval, 16 decode tokens by default; output
-bitwise identical. 128 measured decode 2048 +0.5%, decode 8192 -0.8%, and the
-first token after an 8192 prefill 1290 -> 342 ms (`speed-bench/perf-record.md`,
-Expert cache growth after 225).
+expert cache's hotness decay interval; output bitwise identical. The default
+is 96 since `810` (upstream `23d2654`, 16 before): decode 2048 +1.8%, decode
+8192 +1.6%, append +1500 +3.0% on 1214 (perf-record, 810). Upstream's 1..8
+seed weight of the same commit was measured and not taken (appends -0.6 to
+-1.4%). On 1017, `230` measured 128 at decode 2048 +0.5%, decode 8192 -0.8%,
+and the first token after an 8192 prefill 1290 -> 342 ms.
 
 The alternative to streaming is not more RAM in one box but **two 128 GB Macs
 with TP/RDMA** (`docs/DISTRIBUTED.md`), which holds about 81 GiB of main weights

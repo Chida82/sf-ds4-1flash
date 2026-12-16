@@ -395,7 +395,7 @@ DS4_ENV(DS4_METAL_STREAMING_EXPERT_EARLY_LOAD_PROFILE, probe, unset, "Log timing
 DS4_ENV(DS4_METAL_STREAMING_EXPERT_EVICT_DONTNEED_PROFILE, probe, unset, "Log failed DONTNEED advice on streaming expert cache eviction")
 DS4_ENV(DS4_METAL_STREAMING_EXPERT_HOTLIST, enable, unset, "File with an expert hotlist to seed the streaming expert cache instead of the built-in default")
 DS4_ENV(DS4_METAL_STREAMING_EXPERT_HOTLIST_PROFILE, probe, unset, "Log streaming expert hotlist seeding")
-DS4_ENV(DS4_METAL_STREAMING_EXPERT_HOTNESS_DECAY_TOKENS, tuning, unset, "Decode tokens between expert cache hotness decays (default 16), read per call")
+DS4_ENV(DS4_METAL_STREAMING_EXPERT_HOTNESS_DECAY_TOKENS, tuning, unset, "Decode tokens between expert cache hotness decays (default 96, 810), read per call")
 DS4_ENV(DS4_METAL_STREAMING_EXPERT_LAYER_STATS, probe, unset, "Print per-layer streaming expert cache hits, misses, evictions and pread totals")
 DS4_ENV(DS4_METAL_STREAMING_EXPERT_LAYER_STATS_DELTA, probe, unset, "With layer stats, also print per-layer deltas since the last report")
 DS4_ENV(DS4_METAL_STREAMING_EXPERT_PREAD_POOL, disable, unset, "Set to 0 to read streamed experts without the persistent pread worker pool")

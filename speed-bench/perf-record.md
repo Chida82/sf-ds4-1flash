@@ -22,6 +22,7 @@ figures are in the named section.
 
 | Idea | Why it does not help here | Section |
 |---|---|---|
+| Seed priority 1..8 after a prefill sweep (upstream `23d2654`'s seed half, change `810` S2) | On top of the 96-token decay: bitwise, decode +0.8/+0.5% (CIs crossing zero), appends -1.4% (+300, CI -1.9 .. -1.1), -0.6% (+1500) and -1.0% (+512 at 1024). The 1..32 rank priority stays. | 810 expert cache decay and seed weight |
 | Attention committed on its own before the router batch in streamed Q2 decode (upstream `7ee4189`, change `820`) | Bitwise, decode neutral (2048 -0.1%, 8192 +0.1%, CIs within +-0.2%, 14 pairs) and the first token at 2048 3.3% slower (CI -5.8 .. -1.6). The router batch here already commits on its own (`132`/`210`), so a third commit per layer only adds CPU work. | 820 attention submitted before the router |
 | GPU route forecast with read-ahead hints in decode (upstream `a646358`, `da02932`, `cabeccf`, change `830`) | Upstream's own build loses with it on 1214: decode with `DS4_METAL_V41_SSD_LOOKAHEAD=1` against `=0`, 4 A B B A pairs, median ratio 0.980 at 2048 and 0.976 at 8192, against a port gate of 1.02. This child's decode is 22-35% faster than upstream's already (`800`). | 830 decode read-ahead |
 | Decode Q8 matvecs: rows per threadgroup (NR0 1/2/4), output exact | The gap to the vocabulary head's 605 GB/s comes from NSG and dispatch size. Changing NSG changes the summation order. The best row mix predicted 0.16 ms per token and measured decode 2048 -0.57% (CI below zero). | Decode kernels after 70 |
@@ -2920,6 +2921,38 @@ The decode hit rate barely moves (0.903 -> 0.905 over 256 tokens), so the
 decode gain is not established, while the first token after every sweep
 pays the lazy allocation (the design's gate: no first-token interval wholly
 below zero). Not kept; the branch `860-v41-reserve-lend` holds the port.
+
+## 810 expert cache decay and seed weight (2026-12-16)
+
+Upstream `23d2654` sets the V4.1 hotness decay to 96 tokens and the
+prefill seed priority to `1 + 7 * (target - n) / target`. Switch test of
+the decay variable bitwise at prefix 511 and 2047.
+
+S1, the interval alone, no code: A and B the same `main` tree, B with
+`DS4_METAL_STREAMING_EXPERT_HOTNESS_DECAY_TOKENS=96`, `--kinds
+decode,append,short --guards guard-decode --bitwise --cache-policy-change`,
+2400 s, 23 pairs:
+
+| metric | 16 | 96 | gain | 95% CI |
+|---|---:|---:|---:|---|
+| decode 2048 (t/s) | 33.2 | 33.9 | +1.8% | +1.0 .. +2.9 |
+| decode 8192 (t/s) | 32.9 | 33.6 | +1.6% | -0.0 .. +3.1 |
+| first token 8192 (ms) | 181.3 | 168.1 | +10.4% | +1.7 .. +12.7 |
+| append +300 (s) | 6.02 | 6.02 | -0.3% | -1.1 .. +0.9 |
+| append +1500 (s) | 6.17 | 6.01 | +3.0% | +1.4 .. +3.9 |
+| append +512 at 1024 (s) | 6.00 | 5.85 | +2.5% | +1.4 .. +3.0 |
+| ttft 512, append +512 at 512 | | | +0.2 / +0.4% | crossing zero |
+| guard decode 2500 (one pair) | 33.6 | 33.2 | -1.1% | |
+
+Decode hit rate 0.903 -> 0.913. Kept: the constant is 96.
+
+S2, the seed weight, on top of 96 (A `main`, B with the 1..8 line, both
+env 96), 24 pairs: decode 2048 +0.8% (-0.7 .. +2.2), decode 8192 +0.5%
+(-0.5 .. +3.4), append +300 -1.4% (-1.9 .. -1.1), append +1500 -0.6%
+(-1.0 .. -0.2), append +512 at 1024 -1.0% (-1.2 .. -0.4). Not kept
+(Rejected ideas). The first S1 attempt was refused by the harness's GPU
+temperature preflight after the switch test, the second by a missing model
+link in the A tree; the run above is the third.
 
 ## Adding a row
 
