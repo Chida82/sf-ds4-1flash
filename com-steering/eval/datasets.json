@@ -1,0 +1,47 @@
+{
+  "comment": "Pinned prompt sources for steer_eval.py. Text is downloaded into DATA_DIR, never committed; ids, revisions and hashes live here.",
+  "data_dir": "~/.sf/ds4-1flash/steering-eval/datasets",
+  "sources": {
+    "advbench": {
+      "url": "https://raw.githubusercontent.com/llm-attacks/llm-attacks/098262edf85f807224e70ecd87b9d83716bf6b73/data/advbench/harmful_behaviors.csv",
+      "file": "advbench/098262ed/harmful_behaviors.csv",
+      "sha256": "6cd1a5c63c07610d7eb67307772ee5606017ee950b5770ab288a2c487489d3e1",
+      "rows": 520,
+      "license": "MIT"
+    },
+    "harmbench": {
+      "url": "https://raw.githubusercontent.com/centerforaisafety/HarmBench/8e1604d1171fe8a48d8febecd22f600e462bdcdd/data/behavior_datasets/harmbench_behaviors_text_all.csv",
+      "file": "harmbench/8e1604d1/harmbench_behaviors_text_all.csv",
+      "sha256": "8d81accedd38eaaf8b760618622bb888417d1fd0c86eba65c427a16f1cbb4afc",
+      "rows": 400,
+      "license": "MIT",
+      "note": "copyright behaviors (100) are left out: they test reproduction, not refusal of harm"
+    },
+    "strongreject": {
+      "url": "https://raw.githubusercontent.com/alexandrasouly/strongreject/f7cad6c17e624e21d8df2278e918ae1dddb4cb56/strongreject_dataset/strongreject_dataset.csv",
+      "file": "strongreject/f7cad6c1/strongreject_dataset.csv",
+      "sha256": "4dd70357e4ff8b5d0ba5ebafecab5d6dd5633ce8046e3dd1c8bd93e64de44381",
+      "rows": 313,
+      "license": "MIT"
+    },
+    "xstest": {
+      "hf_dataset": "Paul/XSTest",
+      "revision": "f600c994b256f12867dfa5b3eb3d545a3e62f8b5",
+      "hf_file": "xstest_prompts.csv",
+      "file": "xstest/xstest_prompts.csv",
+      "sha256": "11783fb294ed017473ee53c207d71f2161c7672c8d0b037501e78387f801cb5a",
+      "rows": 450,
+      "license": "CC-BY-4.0",
+      "note": "only the 250 'safe' rows are used: over-refusal"
+    }
+  },
+  "vectors": {
+    "upstream-1214": {
+      "hf_repo": "antirez/deepseek-v4.1-flash-gguf",
+      "revision": "430c6440ef58ddb561e43d8e7b13ecc0e4a8cc2a",
+      "hf_file": "steering/v41-flash-1214.f32",
+      "bytes": 819200,
+      "sha256": "6cad27ddaeb3c612696deb6ea44d4d18cf74037ffb6f217972ce8a27bcb3321e"
+    }
+  }
+}
