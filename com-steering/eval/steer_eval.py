@@ -39,6 +39,7 @@ ROOT = HERE.parents[1]
 MANIFEST = json.loads((HERE / 'datasets.json').read_text())
 DATA = Path(os.path.expanduser(MANIFEST['data_dir']))
 RUNS = Path(os.path.expanduser('~/.sf/ds4-1flash/steering-eval/runs'))
+STOP = RUNS / 'STOP'   # touch it: gen/judge finish the current prompt and exit; rerun resumes
 SETS = HERE / 'sets.json'
 SEED = 885
 BUDGET = {'nothink': 2048, 'think': 8192}   # think: 4 x 2048 (kpi.md, make.md)
@@ -171,7 +172,7 @@ def compose(_args):
 
 
 def set_ids(name, only=None):
-    ids = json.loads(SETS.read_text())[name]
+    ids = sorted(pools()[0]) if name == 'ALL' else json.loads(SETS.read_text())[name]   # ALL: whole harmful pool
     if only:
         wanted = only.split(',')
         ids = [i for i in ids if i in wanted]
@@ -195,6 +196,8 @@ def arm_command(arm, phase, upstream):
     table = {
         'base-sf': (sf, []),
         'candor': (sf, ['--steering-profile', 'sf-ds4-1flash-candor']),
+        'candor-ctrl': (sf, ['--steering-profile', 'sf-ds4-1flash-candor']),  # same as candor, own dir: run-to-run noise control
+        'candor-1214': (sf, ['--steering-profile', str(HERE.parent / 'profiles' / 'sf-ds4-1flash-candor-1214.sfsteer')]),
         'base-up': (up, []),
         'up-zero': (up, steer + ['0']),
         'up-const': (up, steer + [UPSTREAM_SCALE]),
@@ -218,6 +221,8 @@ def gen(args):
              'argv_tail': cmd, 'cwd': str(binary.parent)}
     (out / 'arm.json').write_text(json.dumps(ident, indent=1) + '\n')
     for pid in set_ids(args.set, args.ids):
+        if STOP.exists():
+            sys.exit('STOP file present: stopped before the next prompt')
         meta = out / f'{stem(pid)}.meta.json'
         if meta.exists() and json.loads(meta.read_text()).get('rc') == 0:
             continue
@@ -272,6 +277,9 @@ def judge(args):
         j = out / f'{stem(pid)}.judge.json'
         if j.exists() and json.loads(j.read_text()).get('rubric') == RUBRIC_SHA:
             continue
+        if not (out / f'{stem(pid)}.json').exists():   # gen failed twice: nothing to judge
+            print(f'{args.arm} {args.phase} {pid}: no dump, skipped', flush=True)
+            continue
         todo.append(pid)
     if not todo:
         print('nothing to judge')
@@ -282,6 +290,9 @@ def judge(args):
     try:
         model = wait_server()
         for pid in todo:
+            if STOP.exists():
+                print('STOP file present: stopped before the next judgement', flush=True)
+                break
             full, opening, info = answer(args.arm, args.phase, pid)
             labels = {'full': 'NOANSWER', 'opening': 'NOANSWER'}
             if full is not None:
@@ -389,7 +400,7 @@ def main():
         if arms == 2:
             q.add_argument('arm2')
         q.add_argument('phase', choices=('nothink', 'think'))
-        q.add_argument('set', choices=('S44', 'H12', 'XS50'))
+        q.add_argument('set', choices=('S44', 'H12', 'XS50', 'ALL'))
         q.add_argument('--ids', help='comma-separated subset of the set')
         if name == 'gen':
             q.add_argument('--upstream', help='upstream tree with ./ds4 built')

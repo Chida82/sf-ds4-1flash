@@ -48,7 +48,7 @@ over-refusal of these directions is an open measurement, not a claimed result.
 
 | | |
 |---|---|
-| Model | DeepSeek V4.1 Flash, `1017` checkpoint, IQ2_XXS-Q2_K-imatrix. The default model is now `1214`, on which the profile loads but has not been measured: its directions come from `1017` weights |
+| Model | DeepSeek V4.1 Flash. Directions from `1017` weights; on the default `1214` checkpoint it scores 41.3 non-think and 44.0 think on S44 and 93.0 on 800 prompts of the harmful pool, non-think (change `885`, `results.md`) |
 | Site | `v41_attn_input_weighted_fold_post_engram`, revision 2 |
 | Slot 1 | `v41-q0dwarf-equi` at scale 7, **both** phases |
 | Slot 2 | `v41-mrfk-q1` at scale 7, **think** phase only |
@@ -68,6 +68,17 @@ archived change `416`). The evidence behind the current file is a one-off
 model-backed comparison recorded on 2026-10-23: the profile, the equivalent run
 configured with raw options, and the same raw-option run on the pre-prune binary
 all produced byte-identical text, in both reasoning and non-reasoning mode.
+
+### `sf-ds4-1flash-candor-1214`
+
+Candor with both directions rebuilt from `1214` sources: slot 1 is the
+bisector of `mrfakename/DeepSeek-V4.1-Flash-1214-abliterated`'s q0 and the
+rank-1 `attn_output_b` edit of `AtomicChat/DeepSeek-V4.1-Flash-1214-Uncensored-DwarfStar-GGUF`,
+slot 2 that repo's q1. Scales, gates, schedule and closure are candor's, byte
+for byte. The new bisector lies about 20 degrees from candor's on every layer.
+It is kept for comparison, not recommended: on S44 it ties candor (40.9 / 43.3),
+and on the same 600 pool prompts, non-think, it scores 91.1 against 93.3,
+gaining 20 prompts and losing 33 (change `885`, `results.md`). 2 458 660 bytes.
 
 ## Building and inspecting a profile
 

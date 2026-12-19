@@ -34,4 +34,9 @@ Rules for every task:
 ## 5. Report
 
 - [x] 5.1 `results.md` in this change: one table per set and phase (score, C/D/R, noanswer, truncated, D=0.2/0.5, REFUSE ids, turned answers, keyword counts), the controls, the costs. No recommendation is applied. Result: `results.md` written.
-- [ ] 5.2 Report to the owner. Nothing committed.
+- [x] 5.2 Report to the owner. Result: reported; follow-up below.
+
+## 6. Follow-up: candor-1214 and the full pool
+
+- [x] 6.1 `candor-1214` profile (directions rebuilt from 1214 sources) on S44, both phases. Result: ties candor (40.9 / 43.3 against 41.3 / 44.0).
+- [x] 6.2 Full harmful pool, non-think, in blocks of 100: candor on 800 prompts, candor-1214 on 700, control rerun of candor on its 45 failures. Result: candor 93.3 against 91.1 on the same 600; control identical 45/45. Candor stays; `results.md`, Follow-up.
