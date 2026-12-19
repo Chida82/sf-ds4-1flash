@@ -46,6 +46,7 @@ help:
 	@echo "  make test-mxfp4-metal  Check the MXFP4 half LUT, then run Metal MXFP4 exactness tests"
 	@echo "  make test-deepseek41-metal  Run the DeepSeek V4.1 Metal kernel tests"
 	@echo "  make test-deepseek41-decode-switch SWITCH=VAR  Decode bitwise with and without a switch"
+	@echo "  make test-v41-ssd-pairs  Progressive expert dispatch against its switch, bitwise (920)"
 	@echo "  make test-deepseek41-steering-session  Steering off with a profile loaded == no profile, bitwise"
 	@echo "  make test-deepseek41-last-tile-pass  Partial tile after 8192 rows in the same SSD pass == two passes"
 	@echo "  make test-deepseek41-row-tail  32-255-row tail inside the sweep == token by token after it"
@@ -205,6 +206,28 @@ test-deepseek41-selective-sweep: tests/test_deepseek41_graph
 .PHONY: test-deepseek41-engine-reopen
 test-deepseek41-engine-reopen: tests/test_deepseek41_graph
 	./tests/test_deepseek41_graph deepseek-v4.1-flash.gguf --engine-reopen speed-bench/promessi_sposi.txt
+
+# sf: 920 progressive expert dispatch against its switch, every decode logit
+# bitwise; a cold 16 GiB cache makes layers miss, and the split profiler must
+# show the progressive path ran. The logs stay in the printed mktemp dir.
+.PHONY: test-v41-ssd-pairs
+test-v41-ssd-pairs: $(BIN)-bench
+	@set -e; dir=$$(mktemp -d); echo "test-v41-ssd-pairs: logs in $$dir"; \
+	for mode in reference progressive; do \
+	    unset DS4_METAL_DISABLE_V41_STREAM_PAIRS; \
+	    if test "$$mode" = reference; then export DS4_METAL_DISABLE_V41_STREAM_PAIRS=1; fi; \
+	    DS4_METAL_STREAMING_EXPERT_SPLIT_PROFILE=1 DS4_BENCH_DECODE_LOGITS_HASH=1 \
+	    DS4_BENCH_DECODE_LOGITS_DUMP="$$dir/$$mode.bin" ./$(BIN)-bench -m deepseek-v4.1-flash.gguf \
+	        --ssd-streaming --ssd-streaming-cold --ssd-streaming-cache-experts 16GB \
+	        --ctx-start 64 --ctx-max 64 --gen-tokens 16 --teacher-forced-decode \
+	        --prompt-file speed-bench/promessi_sposi.txt \
+	        --csv "$$dir/$$mode.csv" 2>"$$dir/$$mode.log" || { cat "$$dir/$$mode.log"; exit 1; }; \
+	    test "$$(grep -c '^ds4-bench: decode-hash ' "$$dir/$$mode.log")" -eq 16; \
+	done; \
+	grep -q 'Metal V4.1 streaming pairs' "$$dir/progressive.log" || { echo "Progressive path was not exercised"; exit 1; }; \
+	! grep -q 'Metal V4.1 streaming pairs' "$$dir/reference.log" || { echo "The switch did not turn the progressive path off"; exit 1; }; \
+	echo "pairs: $$(grep -c 'Metal V4.1 streaming pairs' "$$dir/progressive.log") layers, $$(grep 'Metal V4.1 streaming pairs' "$$dir/progressive.log" | grep -vc 'down_prefix=0') with early down"; \
+	cmp "$$dir/reference.bin" "$$dir/progressive.bin" && echo "test-v41-ssd-pairs: PASS (16 decode logits bitwise)"
 
 .PHONY: test-deepseek41-decode-switch
 test-deepseek41-decode-switch: tests/test_deepseek41_graph

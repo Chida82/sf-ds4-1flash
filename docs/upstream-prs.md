@@ -307,7 +307,7 @@ them (adopted ones are already ported, the rest stay out). The 11 new ones:
 | `0e90d0e`, `e87db23`, `753ed11` | Mistral 5 Nano and Flash: model, Metal/CUDA/ROCm kernels, downloads | not managed: model files removed at the sync; `ds4.c`, `ds4_metal.m` and `metal/` kept from `main` |
 | `3ac9b79`, `cf2206f`, `1eed6e5` | agent: Mistral tool calls, thinking headings and boundary | not reachable: no agent binary |
 | `9f703fc` | thinking text in italics with the terminal's own colours | adopt (sync): `ds4_cli.c`, `ds4_eval.c` and the CLI test; agent part not reachable |
-| `a804790`, `a6de644`, `f231d4e` | V4.1 Metal SSD: run experts as soon as gate and up are ready, start down projections on the resident router prefix, regression test | candidate -> `920`; not in the sync |
+| `a804790`, `a6de644`, `f231d4e` | V4.1 Metal SSD: run experts as soon as gate and up are ready, start down projections on the resident router prefix, regression test | ported by `920` (cherry-picked onto the `slots6` kernels the child already dispatches; the `"prefetched"` flush tweak has no site here): decode 2048 +2.5%, 8192 +1.2%, bitwise |
 ## PRs
 
 | PR | Title | State | Head analyzed | Commits | Analyzed | Summary |

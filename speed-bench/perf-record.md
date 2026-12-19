@@ -3129,6 +3129,69 @@ and on the 512-token prompt, where `840` closes most of the gap (12.0 ->
 with a 38 ms first token afterwards; here a sweep, 3.4 s with `840`, and a
 first token of about 130 ms on a cache the sweep did not warm.
 
+## 920 progressive expert dispatch (2026-12-19, S0)
+
+Gate measurement only, on `main` at `05e28b3f` (sync `3ac9b79`), 1214,
+`82GB`, `--ctx-alloc 32768`, no `--boost`, one run each:
+
+```sh
+DS4_METAL_STREAMING_EXPERT_TIMING_SUMMARY=1 DS4_METAL_STREAMING_EXPERT_SPLIT_PROFILE=1 \
+  ./sf-ds4-1flash-bench --ssd-streaming --ssd-streaming-cache-experts 82GB --ctx-alloc 32768 \
+  --prompt-file speed-bench/promessi_sposi.txt --frontiers 2048,8192 -n 256 --cache-stats
+DS4_METAL_ENCODER_TIMELINE=<file> ./sf-ds4-1flash-bench ... --frontiers 2048 -n 16
+```
+
+| | decode 2048 | decode 8192 |
+|---|---:|---:|
+| steady t/s (profilers on) | 31.72 | 32.51 |
+| miss layers per token | 3.44 | 2.96 |
+| missing experts per miss layer | 1.06 | 1.06 |
+| read wait per miss layer (`missing_load_avg`) | 0.757 ms | 0.651 ms |
+| resident wait per miss layer (`missing_wait_avg`) | 0.003 ms | 0.006 ms |
+
+Over the 1639 split layers, 1545 missed one expert, 85 two, 9 more. The
+first missing slot in router order is slot 5 in 797 of them, and slots
+0-4 are resident before it on average 4.11 of 6. GPU time per dispatch on
+the encoder timeline (an upper bound: the timeline serialises passes),
+median: masked pair over six slots 107 us, over the missing slot alone
+29-46 us; masked down over six slots 65 us.
+
+Ceiling per miss layer: the missing pair under the down read (about 35 us)
+plus the resident-prefix share of down (4.11/6 of 65 us, about 44 us), and a
+resident wait of about zero: about 80 us. Per token that is 3.44 x 80 = 275
+us of 31.5 ms (0.87%) at 2048 and 2.96 x 80 = 237 us of 30.8 ms (0.77%) at
+8192, above the 0.5% gate. Both parts are upper bounds: the missing pair
+moves only by the time the down read outlasts gate and up, and the split down
+adds a pass and the lane-sum traffic. The port goes ahead; the A/B decides.
+
+## 920 progressive expert dispatch (2026-12-19, A/B)
+
+`a804790`, `a6de644` and `f231d4e` cherry-picked onto `05e28b3f` (B) against
+`05e28b3f` (A), harness defaults (`82GB`, 74.4 GiB, 8026 slots, ctx 32768):
+
+```sh
+python3 speed-bench/ab_bench.py --a <main> --b . --kinds decode,cold-2500 --bitwise --budget 3600
+```
+
+3563 s, 112 runs, 54 valid pairs, none dropped; GPU 1225-1619 MHz (median
+1469), thermal Heavy to Nominal; tokens and logits bitwise identical.
+
+| metric | A | B | gain | 95% CI | n |
+|---|---:|---:|---:|---|---:|
+| decode 2048 | 30.5 | 31.0 | +2.5% | +1.5 .. +3.2% | 28 |
+| decode 8192 | 30.4 | 30.7 | +1.2% | +1.0 .. +1.7% | 28 |
+| ttft 2500 | 11.9 s | 11.9 s | -0.0% | -0.1 .. +0.1% | 26 |
+| first token 2500 | 190.1 ms | 148.8 ms | +20.6% | -1.5 .. +28.6% | 26 |
+
+The first tokens after 2048 and 8192 moved within noise (+1.8%, -0.5%). The
+e2e estimate is +0.6% (unmeasured prompt lengths held at reference). The
+gain is above S0's ceiling of 0.8-0.9%: the timeline's per-dispatch times
+did not count the wait between the end of a read and the next submission,
+which the progressive path also removes. Decode gains with every CI above
+zero and no metric below: kept under the intake rule (about 250 runtime
+lines). D3 alone was not measured, since D3 and D4 together are well
+outside resolution and share one switch, as upstream.
+
 ## Adding a row
 
 1. `SF_PARITY_FLAGS=--ssd-streaming tools/parity-check.sh sf-ds4-1flash` from

@@ -58,22 +58,28 @@ task of a selected triple sets the slot's bit once both are done and signals
 the pool condition. Only the encoding thread touches cache entries. This is
 upstream's mechanism and it maps onto this child's identical task layout.
 
-**D3. Progressive stages on the masked kernel, no CPU wait.** The resident
-stage stays as it is. Then, while reads remain, the encoder waits on the pool
-condition for newly ready pairs and encodes the masked pair kernel with
-`active_mask = ready`, committing each group without waiting for the GPU. The
-CPU wait for the resident command buffer goes away because the stages write
-disjoint rows and one queue orders them. Alternative kept as a fallback: keep
-the CPU wait and only move the missing pair earlier; S2 measures both if the
-first shows a hazard.
+**D3. Progressive stages on upstream's `slots6` kernels, no CPU wait.** When
+a decode layer misses, the encoder binds the resident slots' cache buffers and
+the missing slots' pending-load buffers directly (no addr table, which holds
+only installed entries), then, while reads remain, waits on the pool condition
+for newly ready pairs and encodes `kernel_mul_mv_slots6_iq2_xxs_pair_swiglu_f32`
+over the ready slots (`slots` list at index 19), committing each group without
+waiting for the GPU. The stages write disjoint rows and one queue orders them.
+Cache entries are installed after all reads, as before. This is `a804790`
+cherry-picked: the child already builds and dispatches the `slots6` pipelines,
+so the port carries upstream's code as written instead of a masked-kernel
+rewrite (decided at apply; the S0 plan named the masked kernel). The only
+conflict was the `"prefetched"` ids branch, already cut here (`sf-ablate(glm)`),
+whose flush tweak has nothing to attach to.
 
-**D4. Early down with saved lane sums.** Port `a6de644`'s kernel change to the
-masked down kernel: a pass over the resident prefix (slots before the first
-missing one, in router order) writes each lane's running sums to MoE scratch
-instead of reducing, and the final pass starts from them at the first missing
-slot and reduces once. The prefix is empty when slot 0 misses; then nothing
-changes. Rejected: running down per expert with `accumulate`, because it
-changes the rounding.
+**D4. Early down with saved lane sums.** `a6de644` cherry-picked: when slot 0
+is resident and reads remain, a `kernel_mul_mv_slots6_q2_K_sum6_f32` pass over
+the resident prefix (slots before the first missing one, in router order)
+writes each lane's running sums to the MoE down scratch (640 KiB) instead of
+reducing; the final pass starts from them at the first missing slot and
+reduces once. The prefix is empty when slot 0 misses; then the ordinary
+addr-table down runs. Rejected: running down per expert with `accumulate`,
+because it changes the rounding.
 
 **D5. One switch, upstream's name.** `DS4_METAL_DISABLE_V41_STREAM_PAIRS`
 turns off D3 and D4 together, as upstream's does. If S2 shows D4 alone below

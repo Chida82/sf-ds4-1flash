@@ -248,6 +248,7 @@ DS4_ENV(DS4_METAL_DISABLE_V41_LAST_TILE_PASS, disable, unset, "V4.1 SSD prefill:
 DS4_ENV(DS4_METAL_DISABLE_V41_MEDIUM_SWEEP, disable, unset, "V4.1 SSD prefill: a 2049-8191-token remainder whose final tile has 256-2047 rows runs as two sweeps (or a sweep and a token-major tail) instead of one (upstream 5382eac)")
 DS4_ENV(DS4_METAL_DISABLE_V41_SHORT_GROUPED, disable, unset, "SSD streaming, one box: a 64-255-row first prompt runs token by token instead of one selective pass with the single-token kernels (840)")
 DS4_ENV(DS4_METAL_DISABLE_V41_SHORT_SWEEP, disable, unset, "Restores the plain V4.1 prefill schedule: no single wide sweep for 3072-8191-token remainders")
+DS4_ENV(DS4_METAL_DISABLE_V41_STREAM_PAIRS, disable, unset, "SSD streaming decode: a missing expert's gate/up waits for all its reads and down starts only once every slot is ready, instead of progressive dispatch (920, upstream a804790/a6de644)")
 DS4_ENV(DS4_METAL_DISABLE_V41_SPLIT_REDUCE, disable, unset, "V4.1 decode: the 32-lane Engram gate kernel instead of its 256-thread variant (same bits, upstream e99dc21)")
 DS4_ENV(DS4_METAL_DISABLE_V41_TOPK_PREFIX, disable, unset, "Uses the plain causal argsort merge instead of the prefix merge for V4.1 top-k 512")
 DS4_ENV(DS4_METAL_DISABLE_V41_TOPK_SELECT, disable, unset, "V4.1 decode: the merge-ladder top-k instead of the radix select for rows of 16384 or more compressed keys (upstream af7c02b; ties may order differently)")

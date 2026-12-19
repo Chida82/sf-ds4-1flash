@@ -369,6 +369,13 @@ identical (`make test-deepseek41-decode-switch SWITCH=<env>`):
   `DS4_METAL_DISABLE_V41_SPLIT_REDUCE` (the Engram gate over 256 threads,
   upstream `e99dc21`); `check_literal_shapes` and `check_engram` compare them
   with the generic kernels bit for bit.
+- `DS4_METAL_DISABLE_V41_STREAM_PAIRS` (progressive dispatch of a decode
+  miss, `920`, upstream `a804790`/`a6de644`: a missing expert's gate/up runs
+  as soon as its two reads finish, on the pending-load buffers, and down runs
+  early over the resident router prefix with each lane's sum carried in the
+  MoE down scratch; decode 2048 +2.5%, 8192 +1.2%, perf-record "920").
+  `make test-v41-ssd-pairs` compares every decode logit with it on and off
+  on a cold 16 GiB cache and fails if the path did not run.
 
 Above 32K tokens of context the decode indexer follows upstream (`690`): from
 8192 index rows the FP4 keys are scored one key per thread
