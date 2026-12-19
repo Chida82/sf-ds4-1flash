@@ -61,13 +61,15 @@ For images, download the matching encoder and add it to the same command:
 ```sh
 ./download.sh vision
 ./sf-ds4-1flash -m gguf/DeepSeek-V4.1-Flash-1214-IQ2_XXS-Q2_K-imatrix.gguf \
-  --ssd-streaming --vision gguf/DeepSeek-V4.1-Flash-Vision.gguf
+  --ssd-streaming --vision gguf/DeepSeek-V4.1-Flash-1214-Vision.gguf
 ```
 
 Vision works with SSD streaming, full residency and two-Mac TP. Pass the encoder
 on both TP ranks. Use `/read image.png` in `sf-ds4-1flash` or the
 [server image API](SERVER.md#images). V4 Flash vision encoders do not
-work with V4.1.
+work with V4.1, and an encoder works only with its own checkpoint: engine open
+compares the two files' `general.source.revision` and refuses a mismatch
+("DeepSeek vision sidecar does not match the language checkpoint").
 
 ## Vision
 

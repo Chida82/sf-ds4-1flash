@@ -1,5 +1,7 @@
 # Tasks
 
+Superseded by `840` (selective delivery for one-tile sweeps, upstream `2c2efba`/`977ed6d`): archived without running.
+
 Rules for every task:
 - Read `design.md` first. Line numbers there drift; find sites with `grep -n`.
 - A test passes when its **output names the tests that ran**, not when the

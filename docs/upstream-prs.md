@@ -246,7 +246,7 @@ into `ds4.h`, `ds4_eval.c`, `ds4_bench.c` and the tests. The rest:
 
 | Commit | Subject | Verdict | Reason |
 |---|---|---|---|
-| `9954874` | Download DeepSeek V4.1 Flash 1214 for Q2 and MXFP4 | adopt, adapted | `download.sh main` fetches `DeepSeek-V4.1-Flash-1214-IQ2_XXS-Q2_K-imatrix.gguf`; same size and tensor layout as `1017`, new weights. The vision encoder is unchanged (same file in `antirez/deepseek-v4.1-flash-gguf`, and the commit keeps it) |
+| `9954874` | Download DeepSeek V4.1 Flash 1214 for Q2 and MXFP4 | adopt, adapted | `download.sh main` fetches `DeepSeek-V4.1-Flash-1214-IQ2_XXS-Q2_K-imatrix.gguf`; same size and tensor layout as `1017`, new weights. The vision encoder was left at the first release's here, which did not match 1214: upstream published `DeepSeek-V4.1-Flash-1214-Vision.gguf` and pairs encoder and model by source revision (`f966b23`), taken in `880` |
 | `a1b6169` | Find Metal shaders beside the executable | adopt | binaries run from any directory (sfctl, a copied kit); the comment drops the `ds4-agent` reason |
 | `7210626`, `973255f` | perplexity scorer help and partial-input warning | adopt | CLI text and one warning; the README example runs this child's binary |
 | `a49e644` | Encode low V4.1 reasoning effort as level 50 | not reachable | `610` maps `low` to level 25 and no frontend produces `DS4_THINK_LOW` |
@@ -278,6 +278,24 @@ grouped into the changes that evaluate them against this child (`800`):
 `800` (perf-record, "800 upstream 2c2efba against this child on 1214")
 measured the range: this child stays ahead except on a cold 512-token prompt
 (upstream 7.3 s, here 12.0; 8.0 since `840`'s selective delivery) and one- and two-tile prefill (4-5%).
+
+The next 40 commits (`2c2efba..f9d70f7`), evaluated by `870`:
+
+| Commits | Subject | Verdict |
+|---|---|---|
+| `f966b23` (`c7a1aa4`), `66a8d7b`, `812770d` | pair the vision encoder with the language GGUF by source revision; the 1214 encoder | adopt -> 880 |
+| `9280e4e`, `ff83efc` | V4.1 GGUF converters | not reachable: `gguf-tools/deepseek41_*.py` are not here |
+| `dd8d342`, `b9ff4b1`, `861af30`, `17fe560`, `f9d70f7` | FFN steering, its fade and the 1214 vector; CLI | candidate -> 890, after 885 measures the vector on 1214 |
+| `a92f2e6`, `e7e0648`, `893c405`, `722e2d1`, `94b8881`, `bf94887`, `aac999e`, `60e00f2`, `e742273`, `e39c961`, `f85cdaa`, `696ca1f`, `ee76e16`, `cf99766`, `66ab038`, `81386b9` | ROCm | not reachable: shared-file hunks under `DS4_ROCM_BUILD`; the mechanisms are this child's `100` and `268` |
+| `d4bde5c`, `ebd9227`, `2c6a966` | CUDA and Spark | not reachable |
+| `a65bcd9`, `e8f808e` | agent | not reachable: no agent binary |
+| `7126512`, `1c3a838`, `e8a00e4`, `12dc2fe`, `add43a8`, `8a70d84`, `788cb74`, `8285ac4` | two-Mac Metal: TP head queue, wider TP encoder tiles, shared RoPE table, shared expert next to resident routes, half-logit RDMA frames, TP decoder suffix, docs | excluded by the owner: one Mac, untestable here; each is gated by `tp_world == 2` or `!streaming`, so none changes a single-box run (`870` design lists what each needs) |
+
+`870` (perf-record, "870 upstream f9d70f7 against this child on 1214")
+measured upstream unchanged on one box (within 4% of `2c2efba` except
+prefill 4096, +6.2% and unexplained); this child leads from 4096 tokens and
+in decode by 21-47%, and trails at one 2048 tile (-5.8%) and on the cold
+512-token prompt (8.1 s with `840`, upstream 7.4).
 
 ## PRs
 

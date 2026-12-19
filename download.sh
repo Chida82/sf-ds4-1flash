@@ -18,7 +18,7 @@ Components of $REPO:
 
   main     DeepSeek-V4.1-Flash-1214-IQ2_XXS-Q2_K-imatrix.gguf
            main model, 1214 release (default for -m)
-  vision   DeepSeek-V4.1-Flash-Vision.gguf   vision encoder, pass with --vision
+  vision   DeepSeek-V4.1-Flash-1214-Vision.gguf   vision encoder, pass with --vision
 
   ./download.sh main
   ./download.sh vision
@@ -42,7 +42,7 @@ fi
 
 case "$1" in
     main)   FILE="DeepSeek-V4.1-Flash-1214-IQ2_XXS-Q2_K-imatrix.gguf"; LINK_DEFAULT=1 ;;
-    vision) FILE="DeepSeek-V4.1-Flash-Vision.gguf"; LINK_DEFAULT=0 ;;
+    vision) FILE="DeepSeek-V4.1-Flash-1214-Vision.gguf"; LINK_DEFAULT=0 ;;
     -h|--help|help) usage; exit 0 ;;
     *)
         echo "download.sh: unknown component '$1'" >&2

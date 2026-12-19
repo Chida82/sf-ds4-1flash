@@ -1,5 +1,7 @@
 # Tasks
 
+Superseded by `840` (selective delivery for one-tile sweeps, upstream `2c2efba`/`977ed6d`): archived without running.
+
 Rules for every task:
 - Read `proposal.md` and `design.md` first. Line numbers there drift; find
   sites with `grep -n`.
