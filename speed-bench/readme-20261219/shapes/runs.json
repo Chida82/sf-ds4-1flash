@@ -1,0 +1,1826 @@
+[
+ {
+  "n": 1,
+  "column": "internal",
+  "kind": "cold-2500",
+  "conditions": {
+   "cool_s": 10,
+   "cool_reached": true,
+   "start_chip": 38.3,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    11.88,
+    0.0
+   ],
+   "chip_max": 62.4,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 11
+   },
+   "gpu_mhz": 1493,
+   "seconds": 17
+  }
+ },
+ {
+  "n": 2,
+  "column": "copy",
+  "kind": "cold-2500",
+  "conditions": {
+   "cool_s": 31,
+   "cool_reached": true,
+   "start_chip": 39.7,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    11.88,
+    0.0
+   ],
+   "chip_max": 69.0,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 13
+   },
+   "gpu_mhz": 1310,
+   "seconds": 20
+  }
+ },
+ {
+  "n": 3,
+  "column": "copy --boost",
+  "kind": "cold-2500",
+  "conditions": {
+   "cool_s": 31,
+   "cool_reached": true,
+   "start_chip": 40.0,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    11.88,
+    0.0
+   ],
+   "chip_max": 66.4,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO",
+    "BOOST"
+   ],
+   "thermal": {
+    "Nominal": 13
+   },
+   "gpu_mhz": 1251,
+   "seconds": 20
+  }
+ },
+ {
+  "n": 4,
+  "column": "internal",
+  "kind": "cold-3500",
+  "conditions": {
+   "cool_s": 25,
+   "cool_reached": true,
+   "start_chip": 40.0,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    11.88,
+    0.0
+   ],
+   "chip_max": 66.8,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 11
+   },
+   "gpu_mhz": 1524,
+   "seconds": 17
+  }
+ },
+ {
+  "n": 5,
+  "column": "copy",
+  "kind": "cold-3500",
+  "conditions": {
+   "cool_s": 33,
+   "cool_reached": true,
+   "start_chip": 39.8,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    12.34,
+    0.0
+   ],
+   "chip_max": 76.2,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 14
+   },
+   "gpu_mhz": 1248.0,
+   "seconds": 21
+  }
+ },
+ {
+  "n": 6,
+  "column": "copy --boost",
+  "kind": "cold-3500",
+  "conditions": {
+   "cool_s": 33,
+   "cool_reached": true,
+   "start_chip": 40.7,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    12.34,
+    0.0
+   ],
+   "chip_max": 72.6,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO",
+    "BOOST"
+   ],
+   "thermal": {
+    "Nominal": 13
+   },
+   "gpu_mhz": 1270,
+   "seconds": 21
+  }
+ },
+ {
+  "n": 7,
+  "column": "internal",
+  "kind": "cold-5000",
+  "conditions": {
+   "cool_s": 19,
+   "cool_reached": true,
+   "start_chip": 39.8,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    12.34,
+    0.0
+   ],
+   "chip_max": 70.8,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 12
+   },
+   "gpu_mhz": 1496.5,
+   "seconds": 18
+  }
+ },
+ {
+  "n": 8,
+  "column": "copy",
+  "kind": "cold-5000",
+  "conditions": {
+   "cool_s": 37,
+   "cool_reached": true,
+   "start_chip": 39.9,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    13.36,
+    0.0
+   ],
+   "chip_max": 78.0,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 15
+   },
+   "gpu_mhz": 1036,
+   "seconds": 22
+  }
+ },
+ {
+  "n": 9,
+  "column": "copy --boost",
+  "kind": "cold-5000",
+  "conditions": {
+   "cool_s": 36,
+   "cool_reached": true,
+   "start_chip": 40.8,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    13.36,
+    0.0
+   ],
+   "chip_max": 77.5,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO",
+    "BOOST"
+   ],
+   "thermal": {
+    "Nominal": 15
+   },
+   "gpu_mhz": 1215,
+   "seconds": 22
+  }
+ },
+ {
+  "n": 10,
+  "column": "internal",
+  "kind": "cold-7500",
+  "conditions": {
+   "cool_s": 41,
+   "cool_reached": true,
+   "start_chip": 39.2,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    13.36,
+    0.0
+   ],
+   "chip_max": 76.6,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 13
+   },
+   "gpu_mhz": 1536,
+   "seconds": 20
+  }
+ },
+ {
+  "n": 11,
+  "column": "copy",
+  "kind": "cold-7500",
+  "conditions": {
+   "cool_s": 45,
+   "cool_reached": true,
+   "start_chip": 40.8,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    14.14,
+    0.0
+   ],
+   "chip_max": 79.4,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 17
+   },
+   "gpu_mhz": 1484,
+   "seconds": 25
+  }
+ },
+ {
+  "n": 12,
+  "column": "copy --boost",
+  "kind": "cold-7500",
+  "conditions": {
+   "cool_s": 43,
+   "cool_reached": true,
+   "start_chip": 40.0,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    14.14,
+    0.0
+   ],
+   "chip_max": 78.2,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO",
+    "BOOST"
+   ],
+   "thermal": {
+    "Nominal": 19
+   },
+   "gpu_mhz": 1404,
+   "seconds": 25
+  }
+ },
+ {
+  "n": 13,
+  "column": "internal",
+  "kind": "cold-10000",
+  "conditions": {
+   "cool_s": 31,
+   "cool_reached": true,
+   "start_chip": 40.0,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    14.14,
+    0.0
+   ],
+   "chip_max": 82.9,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 15
+   },
+   "gpu_mhz": 1567,
+   "seconds": 22
+  }
+ },
+ {
+  "n": 14,
+  "column": "copy",
+  "kind": "cold-10000",
+  "conditions": {
+   "cool_s": 69,
+   "cool_reached": true,
+   "start_chip": 40.7,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    14.65,
+    0.0
+   ],
+   "chip_max": 86.5,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 18
+   },
+   "gpu_mhz": 1504.5,
+   "seconds": 27
+  }
+ },
+ {
+  "n": 15,
+  "column": "copy --boost",
+  "kind": "cold-10000",
+  "conditions": {
+   "cool_s": 50,
+   "cool_reached": true,
+   "start_chip": 40.0,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    14.65,
+    0.0
+   ],
+   "chip_max": 81.4,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO",
+    "BOOST"
+   ],
+   "thermal": {
+    "Nominal": 18
+   },
+   "gpu_mhz": 1517.5,
+   "seconds": 27
+  }
+ },
+ {
+  "n": 16,
+  "column": "internal",
+  "kind": "append",
+  "conditions": {
+   "cool_s": 37,
+   "cool_reached": true,
+   "start_chip": 40.9,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    14.65,
+    0.0
+   ],
+   "chip_max": 81.1,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 19
+   },
+   "gpu_mhz": 1502,
+   "seconds": 28
+  }
+ },
+ {
+  "n": 17,
+  "column": "copy",
+  "kind": "append",
+  "conditions": {
+   "cool_s": 45,
+   "cool_reached": true,
+   "start_chip": 41.0,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    15.55,
+    0.0
+   ],
+   "chip_max": 90.9,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 21
+   },
+   "gpu_mhz": 1546,
+   "seconds": 30
+  }
+ },
+ {
+  "n": 18,
+  "column": "copy --boost",
+  "kind": "append",
+  "conditions": {
+   "cool_s": 47,
+   "cool_reached": true,
+   "start_chip": 41.4,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    15.55,
+    0.0
+   ],
+   "chip_max": 78.7,
+   "rpm_min": 1361,
+   "modes": [
+    "AUTO",
+    "BOOST"
+   ],
+   "thermal": {
+    "Nominal": 21
+   },
+   "gpu_mhz": 1544,
+   "seconds": 30
+  }
+ },
+ {
+  "n": 19,
+  "column": "internal",
+  "kind": "decode",
+  "conditions": {
+   "cool_s": 29,
+   "cool_reached": true,
+   "start_chip": 41.1,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    15.55,
+    0.0
+   ],
+   "chip_max": 97.0,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 30
+   },
+   "gpu_mhz": 1546.5,
+   "seconds": 44
+  }
+ },
+ {
+  "n": 20,
+  "column": "copy",
+  "kind": "decode",
+  "conditions": {
+   "cool_s": 61,
+   "cool_reached": true,
+   "start_chip": 41.6,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    26.04,
+    0.0
+   ],
+   "chip_max": 97.0,
+   "rpm_min": 1342,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 32
+   },
+   "gpu_mhz": 1539.5,
+   "seconds": 47
+  }
+ },
+ {
+  "n": 21,
+  "column": "copy --boost",
+  "kind": "decode",
+  "conditions": {
+   "cool_s": 75,
+   "cool_reached": true,
+   "start_chip": 40.8,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    23.32,
+    0.0
+   ],
+   "chip_max": 80.6,
+   "rpm_min": 1355,
+   "modes": [
+    "AUTO",
+    "BOOST"
+   ],
+   "thermal": {
+    "Nominal": 32
+   },
+   "gpu_mhz": 1543.5,
+   "seconds": 46
+  }
+ },
+ {
+  "n": 22,
+  "column": "internal",
+  "kind": "short",
+  "conditions": {
+   "cool_s": 30,
+   "cool_reached": true,
+   "start_chip": 41.1,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    22.92,
+    0.0
+   ],
+   "chip_max": 66.9,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 13
+   },
+   "gpu_mhz": 1548,
+   "seconds": 20
+  }
+ },
+ {
+  "n": 23,
+  "column": "copy",
+  "kind": "short",
+  "conditions": {
+   "cool_s": 41,
+   "cool_reached": true,
+   "start_chip": 41.5,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    18.82,
+    0.0
+   ],
+   "chip_max": 66.8,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 17
+   },
+   "gpu_mhz": 1378,
+   "seconds": 24
+  }
+ },
+ {
+  "n": 24,
+  "column": "copy --boost",
+  "kind": "short",
+  "conditions": {
+   "cool_s": 34,
+   "cool_reached": true,
+   "start_chip": 42.4,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    17.31,
+    0.0
+   ],
+   "chip_max": 60.7,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO",
+    "BOOST"
+   ],
+   "thermal": {
+    "Nominal": 17
+   },
+   "gpu_mhz": 1276,
+   "seconds": 25
+  }
+ },
+ {
+  "n": 25,
+  "column": "copy --boost",
+  "kind": "cold-2500",
+  "conditions": {
+   "cool_s": 26,
+   "cool_reached": true,
+   "start_chip": 41.7,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    13.63,
+    0.0
+   ],
+   "chip_max": 67.2,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO",
+    "BOOST"
+   ],
+   "thermal": {
+    "Nominal": 14
+   },
+   "gpu_mhz": 1099.5,
+   "seconds": 21
+  }
+ },
+ {
+  "n": 26,
+  "column": "copy",
+  "kind": "cold-2500",
+  "conditions": {
+   "cool_s": 31,
+   "cool_reached": true,
+   "start_chip": 40.6,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    15.29,
+    0.0
+   ],
+   "chip_max": 69.8,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 13
+   },
+   "gpu_mhz": 1486,
+   "seconds": 20
+  }
+ },
+ {
+  "n": 27,
+  "column": "internal",
+  "kind": "cold-2500",
+  "conditions": {
+   "cool_s": 38,
+   "cool_reached": true,
+   "start_chip": 39.8,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    13.81,
+    0.0
+   ],
+   "chip_max": 64.9,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 11
+   },
+   "gpu_mhz": 1551,
+   "seconds": 17
+  }
+ },
+ {
+  "n": 28,
+  "column": "copy --boost",
+  "kind": "cold-3500",
+  "conditions": {
+   "cool_s": 34,
+   "cool_reached": true,
+   "start_chip": 51.6,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    13.81,
+    0.0
+   ],
+   "chip_max": 73.2,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO",
+    "BOOST"
+   ],
+   "thermal": {
+    "Nominal": 14
+   },
+   "gpu_mhz": 1074.0,
+   "seconds": 21
+  }
+ },
+ {
+  "n": 29,
+  "column": "copy",
+  "kind": "cold-3500",
+  "conditions": {
+   "cool_s": 35,
+   "cool_reached": true,
+   "start_chip": 40.0,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    14.26,
+    0.0
+   ],
+   "chip_max": 74.4,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 14
+   },
+   "gpu_mhz": 883.0,
+   "seconds": 21
+  }
+ },
+ {
+  "n": 30,
+  "column": "internal",
+  "kind": "cold-3500",
+  "conditions": {
+   "cool_s": 32,
+   "cool_reached": true,
+   "start_chip": 41.0,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    13.77,
+    0.0
+   ],
+   "chip_max": 66.1,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 12
+   },
+   "gpu_mhz": 1516.5,
+   "seconds": 17
+  }
+ },
+ {
+  "n": 31,
+  "column": "copy --boost",
+  "kind": "cold-5000",
+  "conditions": {
+   "cool_s": 38,
+   "cool_reached": true,
+   "start_chip": 40.9,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    12.54,
+    0.0
+   ],
+   "chip_max": 75.7,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO",
+    "BOOST"
+   ],
+   "thermal": {
+    "Nominal": 15
+   },
+   "gpu_mhz": 1325,
+   "seconds": 22
+  }
+ },
+ {
+  "n": 32,
+  "column": "copy",
+  "kind": "cold-5000",
+  "conditions": {
+   "cool_s": 29,
+   "cool_reached": true,
+   "start_chip": 40.1,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    13.56,
+    0.0
+   ],
+   "chip_max": 76.6,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 15
+   },
+   "gpu_mhz": 1155,
+   "seconds": 22
+  }
+ },
+ {
+  "n": 33,
+  "column": "internal",
+  "kind": "cold-5000",
+  "conditions": {
+   "cool_s": 35,
+   "cool_reached": true,
+   "start_chip": 40.2,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    13.56,
+    0.0
+   ],
+   "chip_max": 69.3,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 11
+   },
+   "gpu_mhz": 1519,
+   "seconds": 17
+  }
+ },
+ {
+  "n": 34,
+  "column": "copy --boost",
+  "kind": "cold-7500",
+  "conditions": {
+   "cool_s": 37,
+   "cool_reached": true,
+   "start_chip": 40.1,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    11.33,
+    0.0
+   ],
+   "chip_max": 79.0,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO",
+    "BOOST"
+   ],
+   "thermal": {
+    "Nominal": 16
+   },
+   "gpu_mhz": 1465.5,
+   "seconds": 24
+  }
+ },
+ {
+  "n": 35,
+  "column": "copy",
+  "kind": "cold-7500",
+  "conditions": {
+   "cool_s": 31,
+   "cool_reached": true,
+   "start_chip": 40.9,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    11.89,
+    0.0
+   ],
+   "chip_max": 81.0,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 16
+   },
+   "gpu_mhz": 1489.0,
+   "seconds": 24
+  }
+ },
+ {
+  "n": 36,
+  "column": "internal",
+  "kind": "cold-7500",
+  "conditions": {
+   "cool_s": 39,
+   "cool_reached": true,
+   "start_chip": 40.3,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    11.89,
+    0.0
+   ],
+   "chip_max": 78.9,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 12
+   },
+   "gpu_mhz": 1529.0,
+   "seconds": 19
+  }
+ },
+ {
+  "n": 37,
+  "column": "copy --boost",
+  "kind": "cold-10000",
+  "conditions": {
+   "cool_s": 45,
+   "cool_reached": true,
+   "start_chip": 45.2,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    11.44,
+    0.0
+   ],
+   "chip_max": 80.5,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO",
+    "BOOST"
+   ],
+   "thermal": {
+    "Nominal": 17
+   },
+   "gpu_mhz": 1513,
+   "seconds": 27
+  }
+ },
+ {
+  "n": 38,
+  "column": "copy",
+  "kind": "cold-10000",
+  "conditions": {
+   "cool_s": 34,
+   "cool_reached": true,
+   "start_chip": 40.8,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    11.95,
+    0.0
+   ],
+   "chip_max": 86.0,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 19
+   },
+   "gpu_mhz": 1479,
+   "seconds": 27
+  }
+ },
+ {
+  "n": 39,
+  "column": "internal",
+  "kind": "cold-10000",
+  "conditions": {
+   "cool_s": 51,
+   "cool_reached": true,
+   "start_chip": 40.3,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    10.89,
+    0.0
+   ],
+   "chip_max": 81.0,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 15
+   },
+   "gpu_mhz": 1564,
+   "seconds": 22
+  }
+ },
+ {
+  "n": 40,
+  "column": "copy --boost",
+  "kind": "append",
+  "conditions": {
+   "cool_s": 47,
+   "cool_reached": true,
+   "start_chip": 40.6,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    10.89,
+    0.0
+   ],
+   "chip_max": 75.8,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO",
+    "BOOST"
+   ],
+   "thermal": {
+    "Nominal": 21
+   },
+   "gpu_mhz": 1547,
+   "seconds": 30
+  }
+ },
+ {
+  "n": 41,
+  "column": "copy",
+  "kind": "append",
+  "conditions": {
+   "cool_s": 41,
+   "cool_reached": true,
+   "start_chip": 40.1,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    12.11,
+    0.0
+   ],
+   "chip_max": 87.5,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 21
+   },
+   "gpu_mhz": 1541,
+   "seconds": 30
+  }
+ },
+ {
+  "n": 42,
+  "column": "internal",
+  "kind": "append",
+  "conditions": {
+   "cool_s": 43,
+   "cool_reached": true,
+   "start_chip": 40.4,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    12.11,
+    0.0
+   ],
+   "chip_max": 81.2,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 19
+   },
+   "gpu_mhz": 1562,
+   "seconds": 28
+  }
+ },
+ {
+  "n": 43,
+  "column": "copy --boost",
+  "kind": "decode",
+  "conditions": {
+   "cool_s": 56,
+   "cool_reached": true,
+   "start_chip": 40.7,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    11.62,
+    0.0
+   ],
+   "chip_max": 84.0,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO",
+    "BOOST"
+   ],
+   "thermal": {
+    "Nominal": 31
+   },
+   "gpu_mhz": 1548,
+   "seconds": 48
+  }
+ },
+ {
+  "n": 44,
+  "column": "copy",
+  "kind": "decode",
+  "conditions": {
+   "cool_s": 83,
+   "cool_reached": true,
+   "start_chip": 38.7,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    17.57,
+    0.0
+   ],
+   "chip_max": 95.6,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 31
+   },
+   "gpu_mhz": 1513,
+   "seconds": 46
+  }
+ },
+ {
+  "n": 45,
+  "column": "internal",
+  "kind": "decode",
+  "conditions": {
+   "cool_s": 56,
+   "cool_reached": true,
+   "start_chip": 40.5,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    23.45,
+    0.0
+   ],
+   "chip_max": 98.2,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 29
+   },
+   "gpu_mhz": 1483,
+   "seconds": 44
+  }
+ },
+ {
+  "n": 46,
+  "column": "copy --boost",
+  "kind": "short",
+  "conditions": {
+   "cool_s": 58,
+   "cool_reached": true,
+   "start_chip": 40.2,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    23.38,
+    0.0
+   ],
+   "chip_max": 58.1,
+   "rpm_min": 1347,
+   "modes": [
+    "AUTO",
+    "BOOST"
+   ],
+   "thermal": {
+    "Nominal": 17
+   },
+   "gpu_mhz": 1252,
+   "seconds": 25
+  }
+ },
+ {
+  "n": 47,
+  "column": "copy",
+  "kind": "short",
+  "conditions": {
+   "cool_s": 26,
+   "cool_reached": true,
+   "start_chip": 39.8,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    18.71,
+    0.0
+   ],
+   "chip_max": 64.5,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 16
+   },
+   "gpu_mhz": 1264.0,
+   "seconds": 25
+  }
+ },
+ {
+  "n": 48,
+  "column": "internal",
+  "kind": "short",
+  "conditions": {
+   "cool_s": 33,
+   "cool_reached": true,
+   "start_chip": 40.4,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    14.25,
+    0.0
+   ],
+   "chip_max": 63.3,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 14
+   },
+   "gpu_mhz": 1281.0,
+   "seconds": 20
+  }
+ },
+ {
+  "n": 49,
+  "column": "internal",
+  "kind": "cold-2500",
+  "conditions": {
+   "cool_s": 32,
+   "cool_reached": true,
+   "start_chip": 40.5,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    13.47,
+    0.0
+   ],
+   "chip_max": 64.9,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 12
+   },
+   "gpu_mhz": 1490.5,
+   "seconds": 18
+  }
+ },
+ {
+  "n": 50,
+  "column": "copy",
+  "kind": "cold-2500",
+  "conditions": {
+   "cool_s": 32,
+   "cool_reached": true,
+   "start_chip": 40.0,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    13.74,
+    0.0
+   ],
+   "chip_max": 71.9,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 14
+   },
+   "gpu_mhz": 889.0,
+   "seconds": 20
+  }
+ },
+ {
+  "n": 51,
+  "column": "copy --boost",
+  "kind": "cold-2500",
+  "conditions": {
+   "cool_s": 37,
+   "cool_reached": true,
+   "start_chip": 40.2,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    13.74,
+    0.0
+   ],
+   "chip_max": 66.1,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO",
+    "BOOST"
+   ],
+   "thermal": {
+    "Nominal": 13
+   },
+   "gpu_mhz": 1341,
+   "seconds": 21
+  }
+ },
+ {
+  "n": 52,
+  "column": "internal",
+  "kind": "cold-3500",
+  "conditions": {
+   "cool_s": 24,
+   "cool_reached": true,
+   "start_chip": 41.0,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    13.74,
+    0.0
+   ],
+   "chip_max": 66.6,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 12
+   },
+   "gpu_mhz": 1482.0,
+   "seconds": 17
+  }
+ },
+ {
+  "n": 53,
+  "column": "copy",
+  "kind": "cold-3500",
+  "conditions": {
+   "cool_s": 32,
+   "cool_reached": true,
+   "start_chip": 40.2,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    13.89,
+    0.0
+   ],
+   "chip_max": 74.1,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 13
+   },
+   "gpu_mhz": 1414,
+   "seconds": 20
+  }
+ },
+ {
+  "n": 54,
+  "column": "copy --boost",
+  "kind": "cold-3500",
+  "conditions": {
+   "cool_s": 37,
+   "cool_reached": true,
+   "start_chip": 40.3,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    12.44,
+    0.0
+   ],
+   "chip_max": 70.7,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO",
+    "BOOST"
+   ],
+   "thermal": {
+    "Nominal": 14
+   },
+   "gpu_mhz": 1300.5,
+   "seconds": 20
+  }
+ },
+ {
+  "n": 55,
+  "column": "internal",
+  "kind": "cold-5000",
+  "conditions": {
+   "cool_s": 29,
+   "cool_reached": true,
+   "start_chip": 39.5,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    12.44,
+    0.0
+   ],
+   "chip_max": 68.3,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 12
+   },
+   "gpu_mhz": 1521.5,
+   "seconds": 18
+  }
+ },
+ {
+  "n": 56,
+  "column": "copy",
+  "kind": "cold-5000",
+  "conditions": {
+   "cool_s": 30,
+   "cool_reached": true,
+   "start_chip": 41.5,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    12.83,
+    0.0
+   ],
+   "chip_max": 77.3,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 15
+   },
+   "gpu_mhz": 1304,
+   "seconds": 21
+  }
+ },
+ {
+  "n": 57,
+  "column": "copy --boost",
+  "kind": "cold-5000",
+  "conditions": {
+   "cool_s": 42,
+   "cool_reached": true,
+   "start_chip": 39.8,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    11.0,
+    0.0
+   ],
+   "chip_max": 75.8,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO",
+    "BOOST"
+   ],
+   "thermal": {
+    "Nominal": 14
+   },
+   "gpu_mhz": 1355.5,
+   "seconds": 21
+  }
+ },
+ {
+  "n": 58,
+  "column": "internal",
+  "kind": "cold-7500",
+  "conditions": {
+   "cool_s": 29,
+   "cool_reached": true,
+   "start_chip": 39.7,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    11.0,
+    0.0
+   ],
+   "chip_max": 77.2,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 13
+   },
+   "gpu_mhz": 1534,
+   "seconds": 19
+  }
+ },
+ {
+  "n": 59,
+  "column": "copy",
+  "kind": "cold-7500",
+  "conditions": {
+   "cool_s": 41,
+   "cool_reached": true,
+   "start_chip": 40.2,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    11.35,
+    0.0
+   ],
+   "chip_max": 80.8,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 17
+   },
+   "gpu_mhz": 1460,
+   "seconds": 24
+  }
+ },
+ {
+  "n": 60,
+  "column": "copy --boost",
+  "kind": "cold-7500",
+  "conditions": {
+   "cool_s": 44,
+   "cool_reached": true,
+   "start_chip": 40.3,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    11.35,
+    0.0
+   ],
+   "chip_max": 79.3,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO",
+    "BOOST"
+   ],
+   "thermal": {
+    "Nominal": 16
+   },
+   "gpu_mhz": 1399.0,
+   "seconds": 24
+  }
+ },
+ {
+  "n": 61,
+  "column": "internal",
+  "kind": "cold-10000",
+  "conditions": {
+   "cool_s": 26,
+   "cool_reached": true,
+   "start_chip": 40.4,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    10.3,
+    0.0
+   ],
+   "chip_max": 81.7,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 14
+   },
+   "gpu_mhz": 1530.0,
+   "seconds": 22
+  }
+ },
+ {
+  "n": 62,
+  "column": "copy",
+  "kind": "cold-10000",
+  "conditions": {
+   "cool_s": 46,
+   "cool_reached": true,
+   "start_chip": 40.3,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    10.81,
+    0.0
+   ],
+   "chip_max": 84.8,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 18
+   },
+   "gpu_mhz": 1505.0,
+   "seconds": 27
+  }
+ },
+ {
+  "n": 63,
+  "column": "copy --boost",
+  "kind": "cold-10000",
+  "conditions": {
+   "cool_s": 46,
+   "cool_reached": true,
+   "start_chip": 40.1,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    10.81,
+    0.0
+   ],
+   "chip_max": 81.2,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO",
+    "BOOST"
+   ],
+   "thermal": {
+    "Nominal": 17
+   },
+   "gpu_mhz": 1518,
+   "seconds": 27
+  }
+ },
+ {
+  "n": 64,
+  "column": "internal",
+  "kind": "append",
+  "conditions": {
+   "cool_s": 31,
+   "cool_reached": true,
+   "start_chip": 42.0,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    10.81,
+    0.0
+   ],
+   "chip_max": 84.7,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 20
+   },
+   "gpu_mhz": 1497.5,
+   "seconds": 29
+  }
+ },
+ {
+  "n": 65,
+  "column": "copy",
+  "kind": "append",
+  "conditions": {
+   "cool_s": 77,
+   "cool_reached": true,
+   "start_chip": 37.9,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    12.81,
+    0.0
+   ],
+   "chip_max": 84.3,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 20
+   },
+   "gpu_mhz": 1489.0,
+   "seconds": 30
+  }
+ },
+ {
+  "n": 66,
+  "column": "copy --boost",
+  "kind": "append",
+  "conditions": {
+   "cool_s": 54,
+   "cool_reached": true,
+   "start_chip": 46.3,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    12.8,
+    0.0
+   ],
+   "chip_max": 78.2,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO",
+    "BOOST"
+   ],
+   "thermal": {
+    "Nominal": 20
+   },
+   "gpu_mhz": 1544.0,
+   "seconds": 30
+  }
+ },
+ {
+  "n": 67,
+  "column": "internal",
+  "kind": "decode",
+  "conditions": {
+   "cool_s": 33,
+   "cool_reached": true,
+   "start_chip": 41.2,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    12.8,
+    0.0
+   ],
+   "chip_max": 97.2,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 31
+   },
+   "gpu_mhz": 1546,
+   "seconds": 45
+  }
+ },
+ {
+  "n": 68,
+  "column": "copy",
+  "kind": "decode",
+  "conditions": {
+   "cool_s": 58,
+   "cool_reached": true,
+   "start_chip": 40.6,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    23.11,
+    0.0
+   ],
+   "chip_max": 96.0,
+   "rpm_min": 1338,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 32
+   },
+   "gpu_mhz": 1546.0,
+   "seconds": 46
+  }
+ },
+ {
+  "n": 69,
+  "column": "copy --boost",
+  "kind": "decode",
+  "conditions": {
+   "cool_s": 58,
+   "cool_reached": true,
+   "start_chip": 41.7,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    23.31,
+    0.0
+   ],
+   "chip_max": 86.1,
+   "rpm_min": 1345,
+   "modes": [
+    "AUTO",
+    "BOOST"
+   ],
+   "thermal": {
+    "Nominal": 31
+   },
+   "gpu_mhz": 1560,
+   "seconds": 46
+  }
+ },
+ {
+  "n": 70,
+  "column": "internal",
+  "kind": "short",
+  "conditions": {
+   "cool_s": 36,
+   "cool_reached": true,
+   "start_chip": 41.3,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    23.31,
+    0.0
+   ],
+   "chip_max": 68.4,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 14
+   },
+   "gpu_mhz": 1528.5,
+   "seconds": 20
+  }
+ },
+ {
+  "n": 71,
+  "column": "copy",
+  "kind": "short",
+  "conditions": {
+   "cool_s": 43,
+   "cool_reached": true,
+   "start_chip": 39.6,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    18.19,
+    0.0
+   ],
+   "chip_max": 64.1,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO"
+   ],
+   "thermal": {
+    "Nominal": 16
+   },
+   "gpu_mhz": 1453.0,
+   "seconds": 25
+  }
+ },
+ {
+  "n": 72,
+  "column": "copy --boost",
+  "kind": "short",
+  "conditions": {
+   "cool_s": 34,
+   "cool_reached": true,
+   "start_chip": 39.8,
+   "start_thermal": "Nominal",
+   "cached_gib": [
+    14.05,
+    0.0
+   ],
+   "chip_max": 61.2,
+   "rpm_min": 0,
+   "modes": [
+    "AUTO",
+    "BOOST"
+   ],
+   "thermal": {
+    "Nominal": 16
+   },
+   "gpu_mhz": 1425.0,
+   "seconds": 24
+  }
+ }
+]
