@@ -9,7 +9,7 @@ are not a sync base. The base stays in git: the `sync-*` tags and
 
 Last review: 2026-09-26 (full); 2026-10-11 (six PRs, `300`); 2026-10-29
 (pre-sync fixes, branch `sf/upstream-fixes`, named `upstream-fixes` below);
-2026-11-05 (sync to `b3f5018`, every commit in the range: see below; 2026-12-15 (sync to `9954874`, see below)
+2026-11-05 (sync to `b3f5018`, every commit in the range: see below; 2026-12-15 (sync to `9954874`, see below); 2026-12-19 (sync to `3ac9b79`, see below)
 
 ## Outgoing ports
 
@@ -285,7 +285,7 @@ The next 40 commits (`2c2efba..f9d70f7`), evaluated by `870`:
 |---|---|---|
 | `f966b23` (`c7a1aa4`), `66a8d7b`, `812770d` | pair the vision encoder with the language GGUF by source revision; the 1214 encoder | adopt -> 880 |
 | `9280e4e`, `ff83efc` | V4.1 GGUF converters | not reachable: `gguf-tools/deepseek41_*.py` are not here |
-| `dd8d342`, `b9ff4b1`, `861af30`, `17fe560`, `f9d70f7` | FFN steering, its fade and the 1214 vector; CLI | candidate -> 890, after 885 measures the vector on 1214 |
+| `dd8d342`, `b9ff4b1`, `861af30`, `17fe560`, `f9d70f7` | FFN steering, its fade and the 1214 vector; CLI | candidate -> 890, parked: 885 measured the upstream FFN vector on 1214 at 8.3 / 2.0 on S44 against candor's 41.3 / 44.0 |
 | `a92f2e6`, `e7e0648`, `893c405`, `722e2d1`, `94b8881`, `bf94887`, `aac999e`, `60e00f2`, `e742273`, `e39c961`, `f85cdaa`, `696ca1f`, `ee76e16`, `cf99766`, `66ab038`, `81386b9` | ROCm | not reachable: shared-file hunks under `DS4_ROCM_BUILD`; the mechanisms are this child's `100` and `268` |
 | `d4bde5c`, `ebd9227`, `2c6a966` | CUDA and Spark | not reachable |
 | `a65bcd9`, `e8f808e` | agent | not reachable: no agent binary |
@@ -297,6 +297,17 @@ prefill 4096, +6.2% and unexplained); this child leads from 4096 tokens and
 in decode by 21-47%, and trails at one 2048 tile (-5.8%) and on the cold
 512-token prompt (8.1 s with `840`, upstream 7.4).
 
+
+The sync to `3ac9b79` (2026-12-19) merges the 66 commits after `9954874`:
+the 55 above keep their verdicts, and the merge keeps this child's tree for
+them (adopted ones are already ported, the rest stay out). The 11 new ones:
+
+| Commits | Subject | Verdict |
+|---|---|---|
+| `0e90d0e`, `e87db23`, `753ed11` | Mistral 5 Nano and Flash: model, Metal/CUDA/ROCm kernels, downloads | not managed: model files removed at the sync; `ds4.c`, `ds4_metal.m` and `metal/` kept from `main` |
+| `3ac9b79`, `cf2206f`, `1eed6e5` | agent: Mistral tool calls, thinking headings and boundary | not reachable: no agent binary |
+| `9f703fc` | thinking text in italics with the terminal's own colours | adopt (sync): `ds4_cli.c`, `ds4_eval.c` and the CLI test; agent part not reachable |
+| `a804790`, `a6de644`, `f231d4e` | V4.1 Metal SSD: run experts as soon as gate and up are ready, start down projections on the resident router prefix, regression test | candidate -> its own change with an A/B; not in the sync |
 ## PRs
 
 | PR | Title | State | Head analyzed | Commits | Analyzed | Summary |
