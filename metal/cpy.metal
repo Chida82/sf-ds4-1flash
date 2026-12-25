@@ -142,8 +142,8 @@ struct ds4_metal_args_flash_kv_stage_f16 {
 // by an already-F16 compressed cache. Pack both regions into the contiguous
 // F16 FlashAttention scratch in one dispatch. The raw conversion expression
 // and compressed ushort4 transport exactly match the standalone copy kernels.
-// GATHER reads the compressed rows as f32 through ids (DeepSeek V4.1's
-// cache) instead of contiguous f16 rows.
+// GATHER reads the compressed rows through ids (DeepSeek V4.1's cache) instead
+// of contiguous rows.
 template<bool GATHER>
 static inline void dsv4_flash_kv_stage_body(
         constant ds4_metal_args_flash_kv_stage_f16 & args,
@@ -176,20 +176,11 @@ static inline void dsv4_flash_kv_stage_body(
     }
 
     if (gid < total_vecs) {
-        if (GATHER) {
-            const uint comp_gid = gid - raw_vecs;
-            device const packed_float4 *comp =
-                (device const packed_float4 *)comp_src;
-            device packed_half4 *dst_half = (device packed_half4 *)dst;
-            const float4 value =
-                float4(comp[(uint)ids[comp_gid >> 7] * row_vecs + (comp_gid & 127u)]);
-            dst_half[gid] = packed_half4(half4(value));
-            return;
-        }
         device const packed_ushort4 *comp =
             (device const packed_ushort4 *)comp_src;
         device packed_ushort4 *dst_bits = (device packed_ushort4 *)dst;
-        dst_bits[gid] = comp[gid - raw_vecs];
+        const uint comp_gid = gid - raw_vecs;
+        dst_bits[gid] = comp[GATHER ? (uint)ids[comp_gid >> 7] * row_vecs + (comp_gid & 127u) : comp_gid];
         return;
     }
 
@@ -229,21 +220,11 @@ static inline void dsv4_flash_kv_stage_body(
             if (!args.shared_pad) {
                 pad_half[pad_vecs + pad_gid] = value_half;
             }
-        } else if (GATHER) {
-            device const packed_float4 *comp =
-                (device const packed_float4 *)comp_src;
-            const float4 value =
-                float4(comp[(uint)ids[logical_row - args.n_raw] * row_vecs + col]);
-            const packed_half4 value_half = packed_half4(half4(value));
-            pad_half[pad_gid] = value_half;
-            if (!args.shared_pad) {
-                pad_half[pad_vecs + pad_gid] = value_half;
-            }
         } else {
             device const packed_ushort4 *comp =
                 (device const packed_ushort4 *)comp_src;
             const packed_ushort4 value_bits =
-                comp[(logical_row - args.n_raw) * row_vecs + col];
+                comp[(GATHER ? (uint)ids[logical_row - args.n_raw] : logical_row - args.n_raw) * row_vecs + col];
             pad_bits[pad_gid] = value_bits;
             if (!args.shared_pad) {
                 pad_bits[pad_vecs + pad_gid] = value_bits;

@@ -435,6 +435,9 @@ static int check_rope_quantize(void) {
         CHECK(ds4_gpu_dsv41_rope(d, width, 1, 1, pos, compressed, false));
         CHECK(ds4_gpu_end_commands());
         CHECK(z[width] == 12345);
+        /* the compressed rows are stored in fp16; widening them is exact */
+        if (format == DS4_V41_FP4_E4M3)
+            for (uint32_t i = width; i-- > 0;) z[i] = ((const __fp16 *)z)[i];
         for (uint32_t i = 0; i < width; i++) {
             if (!memcmp(&x[i], &z[i], sizeof(float))) continue;
             CHECK(format == DS4_V41_FP4_E4M3 && signbit(x[i]) == signbit(z[i]) &&
@@ -636,19 +639,20 @@ static int check_sparse_gather(void) {
     const uint32_t sizes[] = {1, 3, 511, 512, 513, 8193, 17017};
     for (size_t i = 0; i < sizeof(sizes) / sizeof(*sizes); i++) {
         const uint32_t rows = sizes[i], selected = rows < 512 ? rows : 512;
-        ds4_gpu_tensor *source = upload(NULL, (uint64_t)rows * 512 * 4);
+        ds4_gpu_tensor *source = upload(NULL, (uint64_t)rows * 512 * 2);
         ds4_gpu_tensor *ids = upload(NULL, selected * 4);
         ds4_gpu_tensor *out = upload(NULL, (uint64_t)selected * 512 * 4);
         CHECK(source && ids && out);
-        float *input = ds4_gpu_tensor_contents(source);
+        __fp16 *input = ds4_gpu_tensor_contents(source);
         int32_t *indices = ds4_gpu_tensor_contents(ids);
         for (uint32_t r = 0; r < rows; r++) for (uint32_t c = 0; c < 512; c++)
-            input[(size_t)r * 512 + c] = (float)r + (float)c / 512.0f;
+            input[(size_t)r * 512 + c] = (__fp16)((float)((r * 7u + c) % 2048u) - 1000.0f);
         for (uint32_t r = 0; r < selected; r++) indices[r] = (int32_t)(rows - 1u - r);
         CHECK(ds4_gpu_dsv41_gather_kv(out, source, ids, rows, selected));
         const float *result = ds4_gpu_tensor_contents(out);
         for (uint32_t r = 0; r < selected; r++)
-            CHECK(!memcmp(result + r * 512, input + (size_t)indices[r] * 512, 512 * 4));
+            for (uint32_t c = 0; c < 512; c++)
+                CHECK(result[r * 512 + c] == (float)input[(size_t)indices[r] * 512 + c]);
         CHECK(!ds4_gpu_dsv41_gather_kv(out, source, ids, rows + 1, selected));
         CHECK(!ds4_gpu_dsv41_gather_kv(out, source, ids, rows, selected + 1));
         ds4_gpu_tensor_free(source); ds4_gpu_tensor_free(ids); ds4_gpu_tensor_free(out);

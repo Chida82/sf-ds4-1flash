@@ -53,7 +53,7 @@ Metal SSD streaming mode enabled; full model residency and warmup are skipped
 expert budget before prefill reserve: 8913 (82.62 GiB)
 cache target 82.62 GiB = 7.12 GiB prefill headroom + 75.50 GiB dynamic cache
 Metal SSD static weights locked 9.37 GiB; pageable 0.00 GiB
-V4.1 static context buffers 8073.52 MiB (ctx=32768), Engram disk-only
+V4.1 static context buffers 7994.28 MiB (ctx=32768), Engram disk-only
 ```
 
 and steady decode runs at about 20 tokens/s (harness `decode 2048` and
