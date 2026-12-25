@@ -387,6 +387,12 @@ test-deepseek41-gguf: tests/test_deepseek41_gguf
 ds4_cpu_test_hooks.o: ds4.c ds4.h ds4_image.h ds4_gpu.h
 	$(CC) $(CFLAGS) -Wno-unused-function -DDS4_NO_GPU -DDS4_TEST_HOOKS -c -o $@ ds4.c
 
+tests/test_joyai_pretokenizer.o: tests/test_joyai_pretokenizer.c tests/joyai_pretokenizer_vectors.inc ds4.c ds4.h ds4_gpu.h ds4_image.h ds4_tp.h
+	$(CC) $(CFLAGS) -Wno-unused-function -DDS4_NO_GPU -I. -c -o $@ $<
+
+tests/test_joyai_pretokenizer: tests/test_joyai_pretokenizer.o $(filter-out ds4_cpu.o,$(CPU_CORE_OBJS))
+	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
+
 tests/test_sampling.o: tests/test_sampling.c ds4.h
 	$(CC) $(CFLAGS) -fno-finite-math-only -DDS4_TEST_HOOKS -I. -c -o $@ $<
 
@@ -473,13 +479,14 @@ env-check:
 test: env-check ds4_test $(BIN)-eval q4k-dot-test mxfp4-dot-test test-session-state test-engram \
 	tests/test_deepseek4_vision_image tests/test_image_decode \
 	tests/test_prompt_prefix tests/test_server_text_encoding $(SAMPLING_TEST) $(BIN) $(BIN)-server $(BIN)-bench \
-	tests/test_metal_slab_residency tests/test_deepseek41_prefill tests/test_deepseek41_graph
+	tests/test_joyai_pretokenizer tests/test_metal_slab_residency tests/test_deepseek41_prefill tests/test_deepseek41_graph
 	./$(BIN)-eval --validate-cases
 	./$(BIN)-eval --self-test-extractors
 	./ds4_test --server
 	./tests/test_prompt_prefix
 	./tests/test_server_text_encoding
 	./tests/test_sampling
+	./tests/test_joyai_pretokenizer
 	./tests/test_deepseek4_vision_image
 	./tests/test_image_decode
 	MTL_DEBUG_LAYER=1 ./tests/test_metal_slab_residency
@@ -509,7 +516,7 @@ ds4_cpu_test_hooks.o tests/test_session_state.o \
 tests/test_session_state_gpu.o: ds4_tool_text.h
 
 ds4.o ds4_cpu.o ds4_cpu_test_hooks.o tests/test_session_state.o tests/test_session_state_gpu.o \
-tests/test_deepseek41_gguf.o tests/test_deepseek41_graph.o tests/test_deepseek41_prefill.o: ds4_env.h ds4_env.def
+tests/test_deepseek41_gguf.o tests/test_deepseek41_graph.o tests/test_deepseek41_prefill.o tests/test_joyai_pretokenizer.o: ds4_env.h ds4_env.def ds4_unicode.inc
 
 clean:
 	rm -f $(BIN) $(BIN)-server $(BIN)-bench $(BIN)-eval \
@@ -525,7 +532,7 @@ clean:
 	      tests/test_deepseek41_metal tests/test_deepseek41_gguf tests/test_deepseek41_graph \
 	      tests/test_deepseek41_cli tests/test_deepseek41_prefill \
 	      tests/test_deepseek4_vision_image tests/test_image_decode tests/test_prompt_prefix \
-	      tests/test_server_text_encoding tests/test_sampling tests/test_quality_api \
+	      tests/test_server_text_encoding tests/test_sampling tests/test_joyai_pretokenizer tests/test_quality_api \
 	      tests/test_ssd_cache tests/test_engram \
 	      tests/test_session_state tests/test_session_state_gpu \
 	      tests/test_tp_commands tests/test_tp_rdma tests/test_tp_link tests/test_tp_tcp \

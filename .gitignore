@@ -58,3 +58,4 @@ __pycache__/
 /gguf-tools/quality-testing/__pycache__/
 /gguf-tools/quality-testing/data/*
 !/gguf-tools/quality-testing/data/README.md
+/tests/test_joyai_pretokenizer
