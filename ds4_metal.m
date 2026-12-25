@@ -26479,7 +26479,7 @@ static int ds4_gpu_encode_flash_kv_stage_f16(
     const bool require =
         getenv("DS4_METAL_REQUIRE_GATHERED_KV_STAGE") != NULL;
     const bool supported_shape =
-        (comp_is_f16 || ids != nil) && head_dim == 512u && raw_cap <= UINT32_MAX / 128u;
+        comp_is_f16 && head_dim == 512u && raw_cap <= UINT32_MAX / 128u;
     const uint64_t row_vecs64 = 128u;
     const uint64_t comp_count64 = (uint64_t)n_comp * head_dim;
     const uint64_t dst_comp_inner64 =
@@ -28291,7 +28291,7 @@ static int ds4_gpu_encode_flash_attention_gathered_heads(
         ds4_gpu_ported_m5_decode_feature_enabled(
             "DS4_METAL_DISABLE_PRE_M5_FLASH_ATTN_PACKED32_REDUCE",
             NULL) &&
-        !g_quality_mode && use_mask == 0u && comp_kv_f16 != 0u && n_comp != 0u &&
+        !g_quality_mode && use_mask == 0u && comp_kv_f16 != 0u && !comp_ids && n_comp != 0u &&
         n_head == 64u && head_dim == 512u && nsg == 1u && nwg == 32u &&
         n_keys <= 1024u && g_decode_attn_rope_fuse != 0 &&
         g_decode_attn_rope_args.head_dim == 512 &&
@@ -29894,7 +29894,7 @@ int ds4_gpu_dsv41_attention_decode(ds4_gpu_tensor *heads, const void *model_map,
         n_raw + attended > 8192u || g_quality_mode ||
         getenv("DS4_METAL_DISABLE_GATHERED_KV_STAGE") != NULL ||
         !(ds4_gpu_device_name_contains("M3") || ds4_gpu_device_name_contains("M5")) ||
-        ds4_gpu_tensor_bytes(comp_cache) < (uint64_t)n_comp * head_dim * sizeof(float) ||
+        ds4_gpu_tensor_bytes(comp_cache) < (uint64_t)n_comp * head_dim * sizeof(uint16_t) ||
         ds4_gpu_tensor_bytes(ids) < (uint64_t)attended * sizeof(int32_t) ||
         ds4_gpu_tensor_bytes(q) < (uint64_t)n_head * head_dim * sizeof(float) ||
         ds4_gpu_tensor_bytes(heads) < (uint64_t)n_head * head_dim * sizeof(float)) return 0;
@@ -29909,7 +29909,7 @@ int ds4_gpu_dsv41_attention_decode(ds4_gpu_tensor *heads, const void *model_map,
         id<MTLCommandBuffer> cb = ds4_gpu_command_buffer(&owned);
         if (!cb) return 0;
         if (!ds4_gpu_encode_flash_attention_gathered_heads(cb, heads, sinks_buf, (NSUInteger)sinks_inner,
-                q, raw_kv, n_raw, raw_cap, raw_start, comp_cache, 0, ids, attended, NULL, 0,
+                q, raw_kv, n_raw, raw_cap, raw_start, comp_cache, 1, ids, attended, NULL, 0,
                 n_head, head_dim)) return 0;
         if (g_kv_task.pending && !ds4_gpu_kv_norm_task_flush()) return 0;
         return ds4_gpu_finish_command_buffer(cb, owned, "V4.1 gathered attention");
@@ -40463,7 +40463,8 @@ int ds4_gpu_dsv41_rope_quantize(const ds4_gpu_tensor *x, ds4_gpu_tensor *dst, ui
     if (off < 0) off = getenv("DS4_METAL_DISABLE_V41_ROPE_QUANTIZE") != NULL;
     if (off || width < 64u || width % block || format < DS4_V41_FP8_E8M0 || format > DS4_V41_FP4_E4M3 ||
         start >= 1048576u || dst_offset % 4u || !dsv41_tensor_has_floats(x, width) ||
-        !dst || ds4_gpu_tensor_bytes(dst) < dst_offset + (uint64_t)width * sizeof(float)) return 0;
+        !dst || ds4_gpu_tensor_bytes(dst) < dst_offset + (uint64_t)width *
+            (format == DS4_V41_FP4_E4M3 ? sizeof(uint16_t) : sizeof(float))) return 0;
     if (!g_initialized && !ds4_gpu_init()) return 0;
     @autoreleasepool {
         id<MTLComputePipelineState> pipeline = ds4_gpu_get_pipeline("kernel_dsv41_rope_quantize");
@@ -40760,16 +40761,16 @@ int ds4_gpu_dsv41_gather_kv(ds4_gpu_tensor *out, const ds4_gpu_tensor *source,
                            uint32_t selected_rows) {
     if (!source_rows || !selected_rows || selected_rows > 512 ||
         selected_rows > source_rows ||
-        !dsv41_tensor_has_floats(source, (uint64_t)source_rows * 512u) ||
+        !source || ds4_gpu_tensor_bytes(source) < (uint64_t)source_rows * 512u * sizeof(uint16_t) ||
         !dsv41_tensor_has_floats(out, (uint64_t)selected_rows * 512u) ||
         !dsv41_tensor_has_floats(ids, selected_rows)) return 0;
     if (!g_initialized && !ds4_gpu_init()) return 0;
     @autoreleasepool {
-        const uint64_t row_bytes = 512u * sizeof(float);
+        const uint64_t row_bytes = 512u * sizeof(float), src_row = 512u * sizeof(uint16_t);
         const ds4_gpu_get_rows_args args = {
-            .ne00t = 512, .ne00 = 512, .nb01 = row_bytes,
-            .nb02 = (uint64_t)source_rows * row_bytes,
-            .nb03 = (uint64_t)source_rows * row_bytes,
+            .ne00t = 512, .ne00 = 512, .nb01 = src_row,
+            .nb02 = (uint64_t)source_rows * src_row,
+            .nb03 = (uint64_t)source_rows * src_row,
             .ne10 = (int32_t)selected_rows, .nb10 = sizeof(int32_t),
             .nb11 = (uint64_t)selected_rows * sizeof(int32_t),
             .nb12 = (uint64_t)selected_rows * sizeof(int32_t),
@@ -40780,7 +40781,7 @@ int ds4_gpu_dsv41_gather_kv(ds4_gpu_tensor *out, const ds4_gpu_tensor *source,
         id<MTLCommandBuffer> cb = ds4_gpu_command_buffer(&owned);
         id<MTLComputeCommandEncoder> enc = cb ? ds4_gpu_compute_encoder(cb) : nil;
         if (!enc) return 0;
-        [enc setComputePipelineState:g_get_rows_f32_pipeline];
+        [enc setComputePipelineState:g_get_rows_f16_pipeline];
         [enc setBytes:&args length:sizeof(args) atIndex:0];
         const ds4_gpu_tensor *inputs[] = {source, ids, out};
         for (NSUInteger i = 0; i < 3; i++)

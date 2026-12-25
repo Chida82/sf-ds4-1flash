@@ -244,7 +244,11 @@ kernel void kernel_dsv41_rope_quantize(
             : dsv41_pow2_ceil(max(amax, 7.052966104933725e-38f) * (1.0f / 6.0f));
         result = copysign(dsv4_e2m1fn_dequant(abs(value) / scale), value) * scale;
     }
-    if (valid) dst[column] = dsv41_bf16(result);
+    if (!valid) return;
+    result = dsv41_bf16(result);
+    // mode 3 is the compressed KV rows, which the cache keeps in fp16 (exact)
+    if (args.mode == 3u) ((device half *)dst)[column] = half(result);
+    else dst[column] = result;
 }
 
 kernel void kernel_dsv41_quantize(

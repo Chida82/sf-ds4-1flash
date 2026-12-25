@@ -972,6 +972,38 @@ static int check_sessions(const char *path) {
         for (uint64_t j = 0; j < spans[i].bytes / 4u; j++)
             REQUIRE(data[j] == (float)(i + 1u) + (float)(j % 256u) / 256.0f);
     }
+    /* An 'A41' payload is the same file with the compressed rows in fp32. */
+    REQUIRE(snap.ptr[48] == 0x32);
+    ds4_session_snapshot old = {.ptr = malloc((size_t)snap.len * 2u)};
+    REQUIRE(old.ptr);
+    size_t from = (DS4_SESSION_PAYLOAD_U32_FIELDS + 129u + DS4_N_VOCAB) * 4u;
+    memcpy(old.ptr, snap.ptr, from);
+    old.ptr[48] = 0x31;
+    old.len = from;
+    for (uint32_t i = 0; i < span_count; i++) {
+        const size_t bytes = (size_t)spans[i].bytes;
+        if (ds41_is_compressed(&s->ds41_graph, spans[i].tensor)) {
+            for (size_t j = 0; j < bytes; j += 2u, old.len += 4u) {
+                __fp16 half;
+                memcpy(&half, snap.ptr + from + j, 2u);
+                const float wide = half;
+                memcpy(old.ptr + old.len, &wide, 4u);
+            }
+        } else {
+            memcpy(old.ptr + old.len, snap.ptr + from, bytes);
+            old.len += bytes;
+        }
+        from += bytes;
+        memset(ds4_gpu_tensor_contents(spans[i].tensor), 0, bytes);
+    }
+    REQUIRE(from == snap.len);
+    REQUIRE(ds4_session_load_snapshot(s, &old, err, sizeof(err)) == 0);
+    from = (DS4_SESSION_PAYLOAD_U32_FIELDS + 129u + DS4_N_VOCAB) * 4u;
+    for (uint32_t i = 0; i < span_count; i++) {
+        REQUIRE(!memcmp(ds4_gpu_tensor_contents(spans[i].tensor), snap.ptr + from, (size_t)spans[i].bytes));
+        from += (size_t)spans[i].bytes;
+    }
+    free(old.ptr);
     snap.ptr[48] ^= 1u;
     REQUIRE(ds4_session_load_snapshot(s, &snap, err, sizeof(err)) != 0);
     snap.ptr[48] ^= 1u;
@@ -2334,21 +2366,25 @@ static int check_decoder_publication(const char *path, bool encoder) {
                                              &engine->weights.layer[il], il, start, count));
         REQUIRE(ds4_gpu_end_commands());
         for (uint32_t j = 0; j < 2; j++) {
-            const float *x = ds4_gpu_tensor_contents(expected[j]);
-            const float *y = ds4_gpu_tensor_contents(actual[j]);
+            /* cache 0, the compressed rows, is fp16 */
+            const size_t word = j ? sizeof(float) : sizeof(__fp16);
+            const char *x = ds4_gpu_tensor_contents(expected[j]);
+            const char *y = ds4_gpu_tensor_contents(actual[j]);
             const uint64_t begin = (uint64_t)(start / ratio) * widths[j];
             const uint64_t end = (uint64_t)((start + count) / ratio) * widths[j];
-            REQUIRE(!memcmp(x, y, (size_t)begin * sizeof(float)));
-            REQUIRE(!memcmp(x + end, y + end,
-                (size_t)ds4_gpu_tensor_bytes(expected[j]) - end * sizeof(float)));
+            REQUIRE(!memcmp(x, y, (size_t)begin * word));
+            REQUIRE(!memcmp(x + end * word, y + end * word,
+                (size_t)ds4_gpu_tensor_bytes(expected[j]) - end * word));
             double error = 0, scale = 0;
             uint64_t changed = 0;
             for (uint64_t i = begin; i < end; i++) {
-                REQUIRE(isfinite(x[i]) && isfinite(y[i]));
-                const double d = (double)y[i] - x[i];
+                const float a = j ? ((const float *)x)[i] : (float)((const __fp16 *)x)[i];
+                const float b = j ? ((const float *)y)[i] : (float)((const __fp16 *)y)[i];
+                REQUIRE(isfinite(a) && isfinite(b));
+                const double d = (double)b - a;
                 error += d * d;
-                scale += (double)x[i] * x[i];
-                changed += x[i] != y[i];
+                scale += (double)a * a;
+                changed += a != b;
             }
             const double relative = sqrt(error / fmax(scale, 1e-30));
             fprintf(stderr, "V4.1 publication layer=%u start=%u count=%u cache=%u RMS=%.9g changed=%llu/%llu\n",

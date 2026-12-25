@@ -58,8 +58,8 @@ int ds4_gpu_dsv41_project_pair_q8(ds4_gpu_tensor *out_a, ds4_gpu_tensor *out_b,
                                   const void *model_map, uint64_t model_size,
                                   uint64_t offset_a, uint64_t offset_b, uint32_t in_dim,
                                   uint32_t out_a_dim, uint32_t out_b_dim, const ds4_gpu_tensor *x);
-/* Decode attention over the raw ring and the compressed rows selected by
- * ids, staged in one pass (0: not available; `selected` is gather scratch). */
+/* Decode attention over the raw ring and the compressed rows (fp16) selected
+ * by ids, staged in one pass (0: not available; `selected` is gather scratch). */
 int ds4_gpu_dsv41_attention_decode(ds4_gpu_tensor *heads, const void *model_map, uint64_t model_size,
                                    uint64_t sinks_offset, const ds4_gpu_tensor *q,
                                    const ds4_gpu_tensor *raw_kv, uint32_t n_raw, uint32_t raw_cap,
@@ -88,7 +88,8 @@ int ds4_gpu_dsv41_norm_pair_rows(ds4_gpu_tensor *out0, const ds4_gpu_tensor *x0,
                                  ds4_gpu_tensor *out1, const ds4_gpu_tensor *x1, uint64_t weight1_offset, uint32_t n1,
                                  const void *model_map, uint64_t model_size, float eps, uint32_t rows);
 /* Rope, quantize and store one row into dst at dst_offset bytes; x may be
- * left roped and quantized in place. */
+ * left roped and quantized in place. dst is F32, or fp16 for DS4_V41_FP4_E4M3:
+ * the compressed KV rows, whose values fp16 holds exactly. */
 int ds4_gpu_dsv41_rope_quantize(const ds4_gpu_tensor *x, ds4_gpu_tensor *dst, uint64_t dst_offset,
                                 uint32_t width, uint32_t start, bool compressed,
                                 ds4_v41_activation_format format);
@@ -217,7 +218,7 @@ int ds4_gpu_dsv41_projection_rows(ds4_gpu_tensor *out,
                                  uint64_t weight_offset, uint32_t width,
                                  uint32_t outputs, uint32_t rows,
                                  const ds4_gpu_tensor *in);
-/* Gather 512-wide F32 KV rows; IDs must come from top-k over source_rows. */
+/* Gather 512-wide fp16 KV rows into F32; IDs must come from top-k over source_rows. */
 int ds4_gpu_dsv41_gather_kv(ds4_gpu_tensor *out, const ds4_gpu_tensor *source,
                            const ds4_gpu_tensor *ids, uint32_t source_rows,
                            uint32_t selected_rows);
