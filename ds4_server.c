@@ -207,6 +207,35 @@ static void buf_puts_content(buf *b, text_ranges *r, const char *s) {
     text_ranges_add(r, at, b->len);
 }
 
+/* Assistant text is content too, but the model writes its visual grounding
+ * markers there as single tokens, so they stay outside the content ranges and
+ * a replayed answer maps back to the same tokens. */
+static void buf_puts_assistant(buf *b, text_ranges *r, const char *s) {
+    static const char *const names[] = {"ref", "box", "point", "polygon"};
+    static const char open[] = "<｜", close[] = "｜>";
+    const char *run = s, *p = s;
+    while ((p = strstr(p, open)) != NULL) {
+        const char *name = p + sizeof(open) - 1;
+        if (*name == '/') name++;
+        const char *end = NULL;
+        for (size_t i = 0; !end && i < sizeof(names) / sizeof(names[0]); i++) {
+            const size_t n = strlen(names[i]);
+            if (!strncmp(name, names[i], n) && !strncmp(name + n, close, sizeof(close) - 1))
+                end = name + n + sizeof(close) - 1;
+        }
+        if (!end) {
+            p += sizeof(open) - 1;
+            continue;
+        }
+        const size_t at = b->len;
+        buf_append(b, run, (size_t)(p - run));
+        text_ranges_add(r, at, b->len);
+        buf_append(b, p, (size_t)(end - p));
+        run = p = end;
+    }
+    buf_puts_content(b, r, run);
+}
+
 /* Tokenize `text`, which starts at byte `offset` of the render `r` describes. */
 static void tokenize_rendered(ds4_engine *e, const char *text, size_t offset,
                               const text_ranges *r, ds4_tokens *out) {
@@ -3139,11 +3168,11 @@ static char *render_deepseek41_chat_ordered(const chat_msgs *msgs, int start,
                 buf_puts(&out, "<｜Assistant｜>");
                 if (think && (keep_reasoning || i > last_user)) {
                     buf_puts(&out, "<think>");
-                    buf_puts_content(&out, ranges, m->reasoning ? m->reasoning : "");
+                    buf_puts_assistant(&out, ranges, m->reasoning ? m->reasoning : "");
                 }
                 buf_puts(&out, "</think>");
             }
-            buf_puts_content(&out, ranges, m->content ? m->content : "");
+            buf_puts_assistant(&out, ranges, m->content ? m->content : "");
             append_dsml_tool_calls_text_ranges(&out, &m->calls, true, ranges);
             buf_puts(&out, "<｜end▁of▁sentence｜>");
             pending = user_open = false;
@@ -10928,6 +10957,65 @@ static int kv_cache_try_load(server *s, server_slot *slot, const request *req,
                                   req && req->api == API_RESPONSES);
 }
 
+/* The bytes of a multimodal request's rendered prompt before its first image
+ * marker: the text a disk checkpoint of that request may cover. */
+static size_t request_text_before_first_image(const request *req) {
+    if (!req || !req->prompt_text || req->image_count == 0 || !req->image_markers)
+        return 0;
+    const char *marker = strstr(req->prompt_text, req->image_markers[0]);
+    return marker ? (size_t)(marker - req->prompt_text) : 0;
+}
+
+/* A cold checkpoint of a multimodal prompt ends before its first image: the
+ * disk format keys text alone.  A cut shorter than the store minimum is
+ * returned as is and the caller then stores nothing. */
+static int kv_cache_cold_len_before_first_image(int cold_store_len,
+                                                int first_image_pos) {
+    return cold_store_len > first_image_pos ? first_image_pos : cold_store_len;
+}
+
+/* Disk payloads carry no image identity, so an image request loads at most the
+ * text before its first image — the instructions a batch of photos shares.
+ * Nothing is re-tokenized: the loaded tokens must be an exact prefix of the
+ * multimodal prompt, which the sync then continues with the images in place.
+ * A payload that is not (a text entry whose last token differs) is dropped
+ * and the prompt prefills from zero, as it did before. */
+static int kv_cache_try_load_image_prefix(server *s, server_slot *slot,
+                                          const request *req,
+                                          char **loaded_path_out,
+                                          uint8_t *loaded_ext_flags_out) {
+    const size_t bytes = request_text_before_first_image(req);
+    if (bytes == 0) return 0;
+    char *text = xstrndup(req->prompt_text, bytes);
+    int loaded = kv_cache_try_load_text(s, slot, text, &req->prompt_ranges, NULL,
+                                        loaded_path_out,
+                                        loaded_ext_flags_out,
+                                        req->api == API_RESPONSES);
+    free(text);
+    if (loaded <= 0) return 0;
+    pthread_mutex_lock(&s->inference_mu);
+    const int common = ds4_session_common_prefix(slot->session, &req->prompt);
+    const bool exact = common == loaded &&
+                       req->images[0].token_start >= (uint32_t)loaded;
+    if (!exact) ds4_session_invalidate(slot->session);
+    pthread_mutex_unlock(&s->inference_mu);
+    if (exact) {
+        server_log(DS4_LOG_KVCACHE,
+                   "ds4-server: kv cache image-prefix hit tokens=%d images=%zu first-image=%u",
+                   loaded, req->image_count, req->images[0].token_start);
+        return loaded;
+    }
+    server_log(DS4_LOG_KVCACHE,
+               "ds4-server: kv cache image-prefix payload dropped loaded=%d common=%d first-image=%u reason=not-a-token-prefix",
+               loaded, common, req->images[0].token_start);
+    if (loaded_path_out) {
+        free(*loaded_path_out);
+        *loaded_path_out = NULL;
+    }
+    if (loaded_ext_flags_out) *loaded_ext_flags_out = 0;
+    return 0;
+}
+
 /* A text-only suffix tokenizer would turn image markers into literal text.
  * Keep the exact live tokens and splice each new image's already-built token
  * block into the suffix. Historical image positions follow the live frontier,
@@ -11983,6 +12071,7 @@ static int server_session_sync_multimodal(server *s, server_slot *slot,
 }
 
 static bool append_rendered_suffix_to_live_session(server *s, server_slot *slot,
+                                                   const request *r,
                                                    const char *suffix,
                                                    int *tokens_appended,
                                                    char *err, size_t errlen) {
@@ -11997,7 +12086,12 @@ static bool append_rendered_suffix_to_live_session(server *s, server_slot *slot,
     ds4_tokens target = {0};
     build_prompt_from_exact_prefix_and_text_suffix(s->engine, live, suffix, &target);
     const int before = ds4_session_pos(slot->session);
-    bool ok = server_session_sync(s, slot, &target, err, errlen) == 0;
+    /* The live prefix may hold the images of the request. A text-only sync
+     * drops them and prefills the whole prompt again. */
+    bool ok = server_session_sync_multimodal(s, slot, &target,
+                                             r ? r->images : NULL,
+                                             r ? r->image_count : 0,
+                                             err, errlen) == 0;
     if (ok && tokens_appended) {
         int delta = ds4_session_pos(slot->session) - before;
         *tokens_appended = delta > 0 ? delta : 0;
@@ -12033,7 +12127,7 @@ static bool continue_after_invalid_dsml(server *s, server_slot *slot,
                                         int *tokens_appended,
                                         char *err, size_t errlen) {
     char *suffix = build_invalid_tool_call_error_suffix(r, thinking, detail);
-    bool ok = append_rendered_suffix_to_live_session(s, slot, suffix,
+    bool ok = append_rendered_suffix_to_live_session(s, slot, r, suffix,
                                                      tokens_appended,
                                                      err, errlen);
     free(suffix);
@@ -12199,10 +12293,10 @@ static char *build_tool_checkpoint_suffix(const request *r, const char *content,
         r ? r->model_syntax : SERVER_MODEL_SYNTAX_DEEPSEEK;
     buf suffix = {0};
     if (r && ds4_think_mode_enabled(r->think_mode)) {
-        buf_puts_content(&suffix, ranges, reasoning ? reasoning : "");
+        buf_puts_assistant(&suffix, ranges, reasoning ? reasoning : "");
         buf_puts(&suffix, "</think>");
     }
-    buf_puts_content(&suffix, ranges, content ? content : "");
+    buf_puts_assistant(&suffix, ranges, content ? content : "");
     append_tool_calls_text_for_syntax(&suffix, syntax, calls,
                                       r ? &r->tool_orders : NULL, ranges);
     {
@@ -12918,11 +13012,13 @@ static void generate_job_inner(server *s, server_slot *slot, job *j) {
                    j->req.image_count, cached, prompt_for_sync->len);
     }
     if (cached == 0) slot->continued_last_store_tokens = 0;
-    if (!multimodal && kv->enabled && cached == 0 &&
-        old_pos >= kv->opt.min_tokens) {
-        /* Loading a disk snapshot replaces the live Metal session.  Persist the
-         * current checkpoint first, otherwise a cache hit for an older prefix
-         * would silently discard the newer conversation state. */
+    if (kv->enabled && cached == 0 && old_pos >= kv->opt.min_tokens) {
+        /* Loading a disk snapshot or prefilling another prompt replaces the
+         * live Metal session.  Persist the current checkpoint first, otherwise
+         * a cache hit for an older prefix would silently discard the newer
+         * conversation state.  An image request evicts a text conversation
+         * like any other; a live state that itself holds images is refused by
+         * the store, since the disk format cannot key it. */
         kv_cache_store_current(s, slot, "evict");
     }
     if (!multimodal && cached == 0) {
@@ -12933,6 +13029,14 @@ static void generate_job_inner(server *s, server_slot *slot, job *j) {
             cached = disk_cached;
             cache_source = "disk-text";
             prompt_for_sync = &effective_prompt;
+        }
+    } else if (cached == 0) {
+        disk_cached = kv_cache_try_load_image_prefix(s, slot, &j->req,
+                                                     &disk_cache_path,
+                                                     &disk_cache_ext_flags);
+        if (disk_cached > 0) {
+            cached = disk_cached;
+            cache_source = "disk-text";
         }
     }
     const bool responses_reasoning_state_preserved =
@@ -13025,7 +13129,10 @@ static void generate_job_inner(server *s, server_slot *slot, job *j) {
     ds4_session_set_display_progress(slot->session, server_progress_cb, &progress);
 
     int cold_store_len = 0;
-    if (!multimodal && cached == 0 &&
+    /* An image request stores the text before its first image, the prompt a
+     * batch of photos shares.  Its image positions are known against its own
+     * tokens only, so a live continuation's spliced prompt stores nothing. */
+    if ((!multimodal || prompt_for_sync == &j->req.prompt) && cached == 0 &&
         kv->enabled &&
         prompt_for_sync->len >= kv->opt.min_tokens &&
         kv->opt.cold_max_tokens > 0 &&
@@ -13036,6 +13143,10 @@ static void generate_job_inner(server *s, server_slot *slot, job *j) {
                                                     ds4_token_assistant(s->engine));
         cold_store_len = anchor >= kv->opt.min_tokens ?
                          anchor : kv_cache_store_len(kv, prompt_for_sync->len);
+        if (multimodal) {
+            cold_store_len = kv_cache_cold_len_before_first_image(
+                cold_store_len, (int)j->req.images[0].token_start);
+        }
     }
     int suppressed_continued_last = -1;
     if (cold_store_len >= kv->opt.min_tokens) {
@@ -16147,6 +16258,25 @@ static void test_multimodal_prefill_resume_frontier(void) {
     TEST_ASSERT(server_multimodal_resume_frontier(160, 159, 170, true) == 0);
     TEST_ASSERT(server_multimodal_resume_frontier(160, 160, 159, true) == 0);
     TEST_ASSERT(server_multimodal_resume_frontier(160, 160, 170, false) == 0);
+}
+
+static void test_multimodal_disk_cache_prefix(void) {
+    char markers[1][SERVER_IMAGE_MARKER_BYTES];
+    memset(markers, 0, sizeof(markers));
+    snprintf(markers[0], sizeof(markers[0]), "\x1fimage-marker-0\x1f");
+    char text[256];
+    snprintf(text, sizeof(text), "system text%suser text", markers[0]);
+    request r;
+    memset(&r, 0, sizeof(r));
+    r.prompt_text = text;
+    r.image_markers = markers;
+    r.image_count = 1;
+    TEST_ASSERT(request_text_before_first_image(&r) == strlen("system text"));
+    r.image_count = 0;
+    TEST_ASSERT(request_text_before_first_image(&r) == 0);
+    /* The cold cut of an image prompt never reaches past its first image. */
+    TEST_ASSERT(kv_cache_cold_len_before_first_image(6000, 5500) == 5500);
+    TEST_ASSERT(kv_cache_cold_len_before_first_image(5000, 5500) == 5000);
 }
 
 static void test_batched_live_continuation_slot_binding(void) {
@@ -21998,6 +22128,7 @@ static void ds4_server_unit_tests_run(void) {
     test_batched_prefill_round_robin();
     test_mixed_prefill_quantum_option();
     test_multimodal_prefill_resume_frontier();
+    test_multimodal_disk_cache_prefix();
     test_batched_live_continuation_slot_binding();
     test_live_continuation_contract();
     test_slot_probe_and_routing_scores();
