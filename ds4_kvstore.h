@@ -64,11 +64,17 @@ typedef struct {
     int continued_interval_tokens;
     int boundary_trim_tokens;
     int boundary_align_tokens;
+    /* A checkpoint this long takes many seconds to compute again: when it has
+     * to leave RAM it goes to disk even if nothing reused it. */
+    int ram_keep_tokens;
 } ds4_kvstore_options;
+
+struct ds4_kvstore_ram;
 
 typedef struct {
     bool enabled;
     char *dir;
+    struct ds4_kvstore_ram *ram; /* NULL: every checkpoint goes to disk */
     uint64_t budget_bytes;
     bool reject_different_quant;
     ds4_kvstore_options opt;
@@ -117,6 +123,16 @@ bool ds4_kvstore_open(ds4_kvstore *kc, const char *dir, uint64_t budget_mb,
                       const char *log_name,
                       void (*log)(void *ud, ds4_kvstore_log_type type, const char *msg),
                       void *log_ud);
+/* "0", "<N>MB" or "<N>GB". */
+bool ds4_kvstore_parse_space(const char *s, uint64_t *bytes);
+/* Keep new checkpoints in up to `bytes` of RAM and write one to disk only when
+ * it is reused.  Call after open; kc must not move until close. */
+bool ds4_kvstore_enable_ram(ds4_kvstore *kc, uint64_t bytes);
+/* peer keeps its new checkpoints in the same RAM, within the same budget.  Call
+ * with the lock that serializes both stores, or before any other use. */
+void ds4_kvstore_share_ram(ds4_kvstore *kc, ds4_kvstore *peer);
+/* Forget the checkpoint stored, or about to be stored, at path. */
+bool ds4_kvstore_discard(ds4_kvstore *kc, const char *path);
 void ds4_kvstore_close(ds4_kvstore *kc);
 void ds4_kvstore_clear(ds4_kvstore *kc);
 void ds4_kvstore_entry_free(ds4_kvstore_entry *e);

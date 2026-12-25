@@ -178,6 +178,17 @@ the live token prefix, then compatible rendered-text prefixes from disk, and
 prefills the new suffix. With multiple slots, each slot has its own live state;
 disk is the additional persistence layer, not the only way to retain sessions.
 
+Most checkpoints are never read again, and writing them wears the SSD. With
+`--kv-ram-space 8GB` (or `512MB`; default 0, off) new ones stay in RAM and
+reach the disk only when they are reused, when they are 20000 tokens or longer
+and have to leave RAM, or when they are too large for it. The live conversation
+is still saved at shutdown; other short checkpoints not reused by then are
+lost. The space is taken as it fills, from the same memory the GPU uses.
+
+When the disk budget is full, the checkpoint with the lowest score is deleted:
+`(reuses + 1) * tokens^0.9 / size`, halved every 6 hours since its last use.
+Checkpoints taken in the middle of a conversation count half of the others.
+
 TP cache loading rebuilds the saved token prefix on both ranks. It is not an
 instantaneous restoration of both GPUs. Pipeline loading redistributes the
 saved layer state over its route.
@@ -211,13 +222,20 @@ the recorded digest differs, or is missing while entries exist, the server
 deletes the entry files in `<dir>/steering/` (`<40 hex>.kv` only, nothing else)
 and logs `steering KV store: profile changed, removed N entries`. Each store
 applies `--kv-disk-space-mb` on its own, so the cache can use up to twice the
-budget. A profile replaced on disk in the instant between the engine loading it
+budget; `--kv-ram-space` is one budget for both. A profile replaced on disk in the instant between the engine loading it
 and the server hashing it is recorded with the new bytes; the next restart then
 empties the store.
 
 Files written before content became literal text (payload ABI 2) may hold
 control tokens taken from content, so this build does not read them: the
 cache starts cold once. They stay on disk and can be deleted by hand.
+
+## Log files
+
+The server logs to stderr. With `--log-max-mb N`, when stderr is a file it is
+checked at startup and every 24 hours: past N MB it becomes `<log>.1.gz` and the
+server goes on in a new file. At most 10 files are kept, the current one and nine
+copies, `.9.gz` the oldest. Read them with `zless`, search them with `zgrep`.
 
 ## Tool history and debugging
 

@@ -26,6 +26,7 @@
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
+#include <spawn.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdarg.h>
@@ -37,6 +38,7 @@
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/types.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -9290,6 +9292,69 @@ static void server_log(ds4_log_type type, const char *fmt, ...) {
     pthread_mutex_unlock(&server_log_mu);
 }
 
+#ifdef __APPLE__
+#define SERVER_LOG_COPIES 9
+#define SERVER_LOG_CHECK_SECONDS (24 * 60 * 60)
+
+/* Compresses <path>.0, a log already set aside, and numbers it .1.gz. */
+static void server_log_archive(const char *path) {
+    char from[PATH_MAX + 16], to[PATH_MAX + 16];
+    snprintf(from, sizeof(from), "%s.0", path);
+    if (access(from, F_OK) != 0) return;
+    char *argv[] = {"gzip", "-f", from, NULL}, *envp[] = {NULL};
+    pid_t pid;
+    int status = -1;
+    posix_spawnattr_t attr;
+    posix_spawnattr_init(&attr);
+    /* Do not let gzip inherit the listening socket. */
+    posix_spawnattr_setflags(&attr, POSIX_SPAWN_CLOEXEC_DEFAULT);
+    const int rc = posix_spawn(&pid, "/usr/bin/gzip", NULL, &attr, argv, envp);
+    posix_spawnattr_destroy(&attr);
+    if (rc == 0)
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+    if (rc != 0 || status != 0) {
+        server_log(DS4_LOG_WARNING, "ds4-server: could not compress %s, will retry", from);
+        return;
+    }
+    for (int n = SERVER_LOG_COPIES - 1; n >= 0; n--) {
+        snprintf(from, sizeof(from), "%s.%d.gz", path, n);
+        snprintf(to, sizeof(to), "%s.%d.gz", path, n + 1);
+        (void)rename(from, to);
+    }
+}
+
+/* When fd is a file larger than max_bytes, sets it aside and goes on writing
+ * to a new one with the same name. */
+static void server_log_rotate(int fd, uint64_t max_bytes) {
+    char path[PATH_MAX], old[PATH_MAX + 16];
+    struct stat st, named;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) ||
+        fcntl(fd, F_GETPATH, path) != 0 ||
+        stat(path, &named) != 0 || named.st_ino != st.st_ino) return;
+    server_log_archive(path); /* left by an interrupted rotation */
+    snprintf(old, sizeof(old), "%s.0", path);
+    if ((uint64_t)st.st_size <= max_bytes || access(old, F_OK) == 0 ||
+        rename(path, old) != 0) return;
+    const int fresh = open(path, O_WRONLY | O_CREAT | O_EXCL | O_APPEND, 0644);
+    if (fresh < 0 || dup2(fresh, fd) < 0) {
+        (void)rename(old, path);
+        if (fresh >= 0) close(fresh);
+        return;
+    }
+    close(fresh);
+    server_log_archive(path);
+}
+
+static void *server_log_rotate_main(void *arg) {
+    const uint64_t max_bytes = *(const uint64_t *)arg;
+    for (;;) {
+        server_log_rotate(STDERR_FILENO, max_bytes);
+        sleep(SERVER_LOG_CHECK_SECONDS);
+    }
+    return NULL;
+}
+#endif
+
 typedef struct job job;
 typedef struct server_slot server_slot;
 
@@ -10877,7 +10942,7 @@ static void kv_cache_discard_failed_disk_entry(server *s, server_slot *slot,
                                                 const char *path, int sync_rc) {
     if (!s || !slot || !path || sync_rc == DS4_SESSION_SYNC_INTERRUPTED) return;
     pthread_mutex_lock(&s->kv_mu);
-    if (unlink(path) == 0) {
+    if (ds4_kvstore_discard(&s->kv, path)) {
         server_log(DS4_LOG_KVCACHE,
                    "ds4-server: kv cache discarded reason=prefill-failed file=%s",
                    path);
@@ -14899,6 +14964,8 @@ typedef struct {
     const char *trace_path;
     const char *kv_disk_dir;
     uint64_t kv_disk_space_mb;
+    uint64_t kv_ram_bytes;
+    uint64_t log_max_bytes;
     kv_cache_options kv_cache;
     bool kv_cache_reject_different_quant;
     bool disable_exact_dsml_tool_replay;
@@ -15131,10 +15198,19 @@ static server_config parse_options(int argc, char **argv) {
         } else if (!strcmp(arg, "--mixed-prefill-quantum")) {
             c.mixed_prefill_quantum =
                 parse_int_arg(need_arg(&i, argc, argv, arg), arg);
+        } else if (!strcmp(arg, "--log-max-mb")) {
+            c.log_max_bytes = (uint64_t)parse_nonneg_int_arg(need_arg(&i, argc, argv, arg), arg) << 20;
         } else if (!strcmp(arg, "--kv-disk-dir")) {
             c.kv_disk_dir = need_arg(&i, argc, argv, arg);
         } else if (!strcmp(arg, "--kv-disk-space-mb")) {
             c.kv_disk_space_mb = (uint64_t)parse_int_arg(need_arg(&i, argc, argv, arg), arg);
+        } else if (!strcmp(arg, "--kv-ram-space")) {
+            const char *v = need_arg(&i, argc, argv, arg);
+            if (!ds4_kvstore_parse_space(v, &c.kv_ram_bytes)) {
+                server_log(DS4_LOG_DEFAULT,
+                           "ds4-server: invalid value for %s: %s (use 0, <N>MB or <N>GB)", arg, v);
+                exit(2);
+            }
         } else if (!strcmp(arg, "--kv-cache-min-tokens")) {
             c.kv_cache.min_tokens = parse_int_arg(need_arg(&i, argc, argv, arg), arg);
         } else if (!strcmp(arg, "--kv-cache-cold-max-tokens")) {
@@ -15231,6 +15307,10 @@ static server_config parse_options(int argc, char **argv) {
                    "ds4-server: --kv-cache-cold-max-tokens must be 0 or >= --kv-cache-min-tokens");
         exit(2);
     }
+    if (c.kv_ram_bytes && !c.kv_disk_dir) {
+        server_log(DS4_LOG_DEFAULT, "ds4-server: --kv-ram-space needs --kv-disk-dir");
+        exit(2);
+    }
     char tp_err[256];
     if (!ds4_tp_adopt_distributed_options(&c.engine.tp,
                                           &c.engine.distributed,
@@ -15298,6 +15378,13 @@ int main(int argc, char **argv) {
                    cfg.chdir_path, strerror(errno));
         return 1;
     }
+
+#ifdef __APPLE__
+    pthread_t log_thread;
+    if (cfg.log_max_bytes &&
+        pthread_create(&log_thread, NULL, server_log_rotate_main, &cfg.log_max_bytes) == 0)
+        pthread_detach(log_thread);
+#endif
 
     cfg.engine.context_size = cfg.ctx_size;
     cfg.engine.placement_session_count_hint =
@@ -15415,15 +15502,18 @@ int main(int argc, char **argv) {
     if (cfg.kv_disk_dir) {
         kv_cache_open(&s.kv, cfg.kv_disk_dir, cfg.kv_disk_space_mb,
                       cfg.kv_cache_reject_different_quant, cfg.kv_cache);
+        (void)ds4_kvstore_enable_ram(&s.kv, cfg.kv_ram_bytes);
     }
     /* sf: 650 cache entries carry no steering identity, so steered sessions get
      * their own store, <kv>/steering, emptied whenever the profile's bytes
-     * change; the root store never lists it. Same budget, applied per store. */
+     * change; the root store never lists it. Same disk budget, applied per
+     * store; the RAM budget is one for both. */
     if (s.kv.enabled && s.steering_on_request) {
         char *sdir = path_join(cfg.kv_disk_dir, "steering");
         if (kv_steering_store_bind(sdir, ds4_engine_steering_profile_path(engine)) &&
             kv_cache_open(&s.kv_steering, sdir, cfg.kv_disk_space_mb,
                           cfg.kv_cache_reject_different_quant, cfg.kv_cache)) {
+            ds4_kvstore_share_ram(&s.kv, &s.kv_steering);
             for (int i = 0; i < slot_count; i++)
                 ds4_session_set_persist_steered(s.slots[i].session, true);
         } else {
@@ -21266,8 +21356,8 @@ static void test_kv_cache_eviction_keeps_smaller_context_prefix(void) {
 static void test_kv_cache_eviction_score_decays_stale_hits(void) {
     /* stale: lower tokens-per-byte (e.g. tool-heavy prompt) but boosted by
      * 10 hits well in the past.  fresh: higher tokens-per-byte and zero hits,
-     * just stored.  The stale hit bonus decays by inactivity, so fresh wins on
-     * its better baseline even though stale once had more successful hits. */
+     * just stored.  The score decays by inactivity, so fresh wins even though
+     * stale once had more successful hits. */
     const uint64_t now = 1000u + 14u * KV_CACHE_HIT_HALF_LIFE_SECONDS;
     kv_entry stale = {.tokens = 1024, .hits = 10, .file_size = 4096, .last_used = 1000};
     kv_entry fresh = {.tokens = 2048, .hits = 0,  .file_size = 4096, .last_used = now};
@@ -21276,9 +21366,33 @@ static void test_kv_cache_eviction_score_decays_stale_hits(void) {
     double f_on = kv_entry_eviction_score(&fresh, NULL, now, NULL);
     TEST_ASSERT(s_on < f_on);
 
-    /* A fresh entry's score never decays below its (0+1) * tokens/size floor,
-     * regardless of how old another entry's hit history is. */
-    TEST_ASSERT(f_on == 1.0 * (double)fresh.tokens / (double)fresh.file_size);
+    /* An entry nobody reused ages too: half the score at each half-life. */
+    const double aged = kv_entry_eviction_score(
+        &fresh, NULL, now + KV_CACHE_HIT_HALF_LIFE_SECONDS, NULL);
+    TEST_ASSERT(fabs(aged / f_on - 0.5) < 1e-9);
+}
+
+/* Sizes of V4.1 Flash checkpoints: a fixed part, then 6 KiB a token. */
+static void test_kv_cache_eviction_score_long_against_short(void) {
+    const uint64_t now = 1000u + KV_CACHE_HIT_HALF_LIFE_SECONDS;
+    const uint64_t mib = 1024u * 1024u;
+    kv_entry small = {.tokens = 560, .file_size = 14 * mib, .last_used = now};
+    kv_entry large = {.tokens = 30720, .file_size = 198 * mib, .last_used = now};
+
+    /* Never reused: the long one costs more to compute again, and stays. */
+    TEST_ASSERT(kv_entry_eviction_score(&small, NULL, now, NULL) <
+                kv_entry_eviction_score(&large, NULL, now, NULL));
+    /* Two reuses are enough for the short one (three without the exponent). */
+    small.hits = 2;
+    TEST_ASSERT(kv_entry_eviction_score(&small, NULL, now, NULL) >
+                kv_entry_eviction_score(&large, NULL, now, NULL));
+    /* One is enough once the long one has been idle for a half-life. */
+    small.hits = 1;
+    TEST_ASSERT(kv_entry_eviction_score(&small, NULL, now, NULL) <
+                kv_entry_eviction_score(&large, NULL, now, NULL));
+    large.last_used = 1000;
+    TEST_ASSERT(kv_entry_eviction_score(&small, NULL, now, NULL) >
+                kv_entry_eviction_score(&large, NULL, now, NULL));
 }
 
 static void test_kv_cache_eviction_decayed_hits_tie_break_by_age(void) {
@@ -22136,7 +22250,47 @@ static void test_tool_replay_needs_same_history(void) {
     free(keys[1]);
 }
 
+#ifdef __APPLE__
+static void test_server_log_rotation(void) {
+    char tmpl[] = "/tmp/ds4-log-test.XXXXXX", path[128], cmd[256];
+    char *dir = mkdtemp(tmpl);
+    TEST_ASSERT(dir != NULL);
+    if (!dir) return;
+    snprintf(path, sizeof(path), "%s/err.log", dir);
+    int fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0644);
+    TEST_ASSERT(fd >= 0);
+    TEST_ASSERT(write(fd, "small\n", 6) == 6);
+    server_log_rotate(fd, 8); /* not over the limit */
+    snprintf(cmd, sizeof(cmd), "[ $(ls %s | wc -l) -eq 1 ]", dir);
+    TEST_ASSERT(system(cmd) == 0);
+    for (int i = 1; i <= 11; i++) {
+        char line[32];
+        const int n = snprintf(line, sizeof(line), "run number %d\n", i);
+        TEST_ASSERT(write(fd, line, (size_t)n) == n);
+        server_log_rotate(fd, 8);
+    }
+    TEST_ASSERT(write(fd, "now\n", 4) == 4);
+    /* The current file and nine copies: runs 3 to 11, .1 the newest. */
+    snprintf(cmd, sizeof(cmd), "cd %s && [ $(ls | wc -l) -eq 10 ] && [ \"$(cat err.log)\" = now ] && "
+             "for n in 1 2 3 4 5 6 7 8 9; do "
+             "[ \"$(gzip -dc err.log.$n.gz)\" = \"run number $((12 - n))\" ] || exit 1; done", dir);
+    TEST_ASSERT(system(cmd) == 0);
+    /* An interrupted rotation is finished at the next check. */
+    snprintf(cmd, sizeof(cmd), "echo cut >%s.0", path);
+    TEST_ASSERT(system(cmd) == 0);
+    server_log_rotate(fd, 8);
+    snprintf(cmd, sizeof(cmd), "[ \"$(gzip -dc %s.1.gz)\" = cut ] && [ ! -e %s.0 ]", path, path);
+    TEST_ASSERT(system(cmd) == 0);
+    close(fd);
+    snprintf(cmd, sizeof(cmd), "rm -rf %s", dir);
+    TEST_ASSERT(system(cmd) == 0);
+}
+#endif
+
 static void ds4_server_unit_tests_run(void) {
+#ifdef __APPLE__
+    test_server_log_rotation();
+#endif
     test_tool_replay_needs_same_history();
     test_deepseek41_server_stream();
     test_deepseek41_server_tools();
@@ -22292,6 +22446,7 @@ static void ds4_server_unit_tests_run(void) {
     test_kv_cache_eviction_prefers_superseded_continued_prefix();
     test_kv_cache_eviction_keeps_smaller_context_prefix();
     test_kv_cache_eviction_score_decays_stale_hits();
+    test_kv_cache_eviction_score_long_against_short();
     test_kv_cache_eviction_decayed_hits_tie_break_by_age();
     test_kv_cache_eviction_keeps_aligned_continued_frontiers();
 }

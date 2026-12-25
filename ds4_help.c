@@ -304,6 +304,7 @@ static void print_server_api(FILE *fp, const help_colors *c) {
     opt(fp, c, "--port N", "Bind port. Default: " SF_STR(SF_DEFAULT_PORT));
     opt(fp, c, "--cors", "Add Access-Control-Allow-* headers for browser JS clients.");
     opt(fp, c, "--trace FILE", "Write prompts, cache decisions, output, and tool calls.");
+    opt(fp, c, "--log-max-mb N", "When stderr is a file over N MB, compress it and start a new one. Default: 0 (off)");
     opt(fp, c, "--batched-session N", "Keep N resident sessions and batch decode-ready requests.");
     opt(fp, c, "--mixed-prefill-quantum N", "Prefill chunk while generations are active. Default: 128");
     para(fp, c, "Endpoints: /v1/chat/completions, /v1/responses, /v1/completions, and /v1/messages.");
@@ -325,6 +326,7 @@ static void print_kv_cache(FILE *fp, const help_colors *c) {
     title(fp, c, "Disk KV Cache");
     opt(fp, c, "--kv-disk-dir DIR", "Enable disk KV checkpoints in DIR. With --steering-profile-on-request, steered requests use DIR/steering, emptied when the profile's bytes change.");
     opt(fp, c, "--kv-disk-space-mb N", "Disk budget, applied to each store (so up to twice N with a steering profile). Default when enabled: 4096");
+    opt(fp, c, "--kv-ram-space N[MB|GB]", "Keep new checkpoints in RAM and write only reused or long ones to disk. One budget for both stores. Default: 0 (off)");
     opt(fp, c, "--kv-cache-min-tokens N", "Do not save/load checkpoints shorter than N. Default: 512");
     opt(fp, c, "--kv-cache-cold-max-tokens N", "Save cold first prompts up to N tokens. 0 disables. Default: 30000");
     opt(fp, c, "--kv-cache-continued-interval-tokens N", "Save aligned continued frontiers. 0 disables. Default: 10000");
