@@ -4782,7 +4782,77 @@ static void test_metal_router_weights_batch_exact(void) {
     free(model_raw);
 }
 
+/* The tiled attention of the image encoder against a double-precision
+ * reference, on row counts around its 128-row query and 32-row key tiles, and
+ * on a peaked softmax. */
+static void test_metal_deepseek4_vision_attention(void) {
+    static const uint32_t row_cases[] = {1, 31, 32, 128, 129, 777};
+    static const float magnitude[] = {2.0f, 2.0f, 2.0f, 2.0f, 2.0f, 12.0f};
+    uint32_t seed = 0x9e3779b9u;
+    for (size_t c = 0; c < sizeof(row_cases) / sizeof(row_cases[0]); c++) {
+        const uint32_t rows = row_cases[c];
+        const size_t n = (size_t)rows * 1024u, bytes = n * sizeof(float);
+        float *in = malloc(bytes * 3u), *got = malloc(bytes);
+        double *score = malloc(rows * sizeof(double));
+        ds4_gpu_tensor *t[4];
+        bool allocated = in && got && score;
+        for (int i = 0; i < 4; i++) allocated = (t[i] = ds4_gpu_tensor_alloc(bytes)) && allocated;
+        TEST_ASSERT(allocated);
+        if (allocated) {
+            for (size_t i = 0; i < n * 3u; i++) {
+                seed = seed * 1664525u + 1013904223u;
+                const float x = ((float)(seed >> 8) / 16777216.0f * 2.0f - 1.0f) * magnitude[c];
+                uint32_t bits;
+                memcpy(&bits, &x, sizeof(bits));
+                bits &= 0xffff0000u; /* bf16, as the encoder's activations */
+                memcpy(&in[i], &bits, sizeof(bits));
+            }
+            for (int i = 0; i < 3; i++)
+                TEST_ASSERT(ds4_gpu_tensor_write(t[i], 0, in + n * (size_t)i, bytes) != 0);
+            TEST_ASSERT(ds4_gpu_deepseek4_vision_attention(t[3], t[0], t[1], t[2], rows) != 0);
+            TEST_ASSERT(ds4_gpu_tensor_read(t[3], 0, got, bytes) != 0);
+            const float *q = in, *k = in + n, *v = in + 2u * n;
+            double error = 0, power = 0, worst = 0;
+            bool finite = true;
+            for (uint32_t row = 0; row < rows; row++) for (uint32_t head = 0; head < 16u; head++) {
+                double top = -1e300, total = 0, want[64] = {0};
+                for (uint32_t j = 0; j < rows; j++) {
+                    double dot = 0;
+                    for (uint32_t d = 0; d < 64u; d++)
+                        dot += (double)q[row * 1024u + head * 64u + d] * k[j * 1024u + head * 64u + d];
+                    score[j] = dot / 8.0;
+                    if (score[j] > top) top = score[j];
+                }
+                for (uint32_t j = 0; j < rows; j++) {
+                    const double p = exp(score[j] - top);
+                    total += p;
+                    for (uint32_t d = 0; d < 64u; d++) want[d] += p * v[j * 1024u + head * 64u + d];
+                }
+                for (uint32_t d = 0; d < 64u; d++) {
+                    want[d] /= total;
+                    const double e = fabs(got[row * 1024u + head * 64u + d] - want[d]);
+                    error += e * e;
+                    power += want[d] * want[d];
+                    if (e > worst) worst = e;
+                    uint32_t bits; /* -ffast-math drops isfinite() */
+                    memcpy(&bits, &got[row * 1024u + head * 64u + d], sizeof(bits));
+                    finite = finite && (bits & 0x7f800000u) != 0x7f800000u;
+                }
+            }
+            const double rms = sqrt(error / power);
+            fprintf(stderr, "ds4-test: vision attention rows=%u relative rms=%.2g worst=%.2g\n",
+                    rows, rms, worst);
+            TEST_ASSERT(finite);
+            TEST_ASSERT(rms <= 1e-5);
+            TEST_ASSERT(worst <= 1e-4 * magnitude[c]);
+        }
+        for (int i = 0; i < 4; i++) ds4_gpu_tensor_free(t[i]);
+        free(in); free(got); free(score);
+    }
+}
+
 static void test_metal_kernel_group(void) {
+    test_metal_deepseek4_vision_attention();
     test_metal_f16_matvec_fast_nr0_4();
     test_metal_f16_prefill_matmul();
     test_metal_q8_0_prefill_matmul();
