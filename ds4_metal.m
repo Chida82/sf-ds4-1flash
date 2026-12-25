@@ -39643,11 +39643,6 @@ typedef struct {
     float eps;
 } glm53_vision_rows_args;
 
-typedef struct {
-    uint32_t rows;
-    float scale;
-} glm53_vision_attention_args;
-
 static int glm53_vision_dispatch_rows(
         const char           *kernel,
         ds4_gpu_tensor       *out,
@@ -39720,34 +39715,32 @@ static int glm53_vision_dispatch_bias(
     return ds4_gpu_finish_command_buffer(cb, owned, label);
 }
 
-static int glm53_vision_dispatch_attention(
+/* One DeepSeek ViT attention pass (rows x 16 heads x 64, f32). */
+int ds4_gpu_deepseek4_vision_attention(
         ds4_gpu_tensor       *out,
         const ds4_gpu_tensor *q,
         const ds4_gpu_tensor *k,
         const ds4_gpu_tensor *v,
         uint32_t              rows) {
+    if (!g_initialized && !ds4_gpu_init()) return 0;
     id<MTLComputePipelineState> pipeline =
-            ds4_gpu_get_pipeline("kernel_glm53_vision_attention");
+            ds4_gpu_get_pipeline("kernel_deepseek4_vision_flash_attn");
     if (!pipeline) return 0;
-    glm53_vision_attention_args args = { rows, 0.125f };
+    const struct { uint32_t rows; float scale; } args = { rows, 0.125f }; /* 1/sqrt(64) */
     int owned = 0;
     id<MTLCommandBuffer> cb = ds4_gpu_command_buffer(&owned);
     id<MTLComputeCommandEncoder> enc = cb ? ds4_gpu_compute_encoder(cb) : nil;
     if (!enc) return 0;
     [enc setComputePipelineState:pipeline];
     [enc setBytes:&args length:sizeof(args) atIndex:0];
-    [enc setBuffer:ds4_gpu_tensor_buffer(q)
-            offset:ds4_gpu_tensor_offset(q) atIndex:1];
-    [enc setBuffer:ds4_gpu_tensor_buffer(k)
-            offset:ds4_gpu_tensor_offset(k) atIndex:2];
-    [enc setBuffer:ds4_gpu_tensor_buffer(v)
-            offset:ds4_gpu_tensor_offset(v) atIndex:3];
-    [enc setBuffer:ds4_gpu_tensor_buffer(out)
-            offset:ds4_gpu_tensor_offset(out) atIndex:4];
-    [enc dispatchThreadgroups:MTLSizeMake(rows, 16u, 1)
-         threadsPerThreadgroup:MTLSizeMake(32u, 1, 1)];
+    const ds4_gpu_tensor *buffers[] = {q, k, v, out};
+    for (NSUInteger i = 0; i < 4; i++)
+        [enc setBuffer:ds4_gpu_tensor_buffer(buffers[i])
+                offset:ds4_gpu_tensor_offset(buffers[i]) atIndex:i + 1];
+    [enc dispatchThreadgroups:MTLSizeMake((rows + 127u) / 128u, 16u, 1)
+         threadsPerThreadgroup:MTLSizeMake(512u, 1, 1)];
     ds4_gpu_end_compute_encoder(cb, enc);
-    return ds4_gpu_finish_command_buffer(cb, owned, "GLM-5.3 vision attention");
+    return ds4_gpu_finish_command_buffer(cb, owned, "DeepSeek vision attention");
 }
 
 typedef struct {
@@ -40035,7 +40028,7 @@ int ds4_gpu_deepseek4_vision_encode(
                 "block0_k", k, row1024);
         if (ok && il == 0u) ok = deepseek4_vision_debug_dump(
                 "block0_v", v, row1024);
-        if (ok) ok = glm53_vision_dispatch_attention(attn, q, k, v, rows);
+        if (ok) ok = ds4_gpu_deepseek4_vision_attention(attn, q, k, v, rows);
         if (ok) ok = deepseek4_vision_dispatch_round(attn, 1024u, rows);
         if (ok && il == 0u) ok = deepseek4_vision_debug_dump(
                 "block0_attention", attn, row1024);
