@@ -95,9 +95,12 @@ the context buffers and the 9.37 GiB of static weights leave of 128 GiB.
 
 | ctx | context buffers | W for 82 / 86 / 88 / 90 GB (MiB) | cap at W 118000 | macOS keeps at 90 GB |
 |---|---|---|---|---|
-| 32K | 7.89 GiB | 105800 / 110400 / 112800 / 115100 | 92 GiB | 20.74 GiB |
-| 256K | 10.38 GiB | 108700 / 113400 / 115700 / 118000 | 90 GiB | 18.25 GiB |
-| 1M | 18.92 GiB | 118700 / 123300 / 125700 / 128000 | 81 GiB | 9.71 GiB |
+| 32K | 7.81 GiB | 105700 / 110300 / 112700 / 115000 | 93 GiB | 20.82 GiB |
+| 256K | 9.75 GiB | 107900 / 112600 / 115000 / 117300 | 91 GiB | 18.88 GiB |
+| 1M | 16.42 GiB | 115700 / 120400 / 122800 / 125100 | 84 GiB | 12.21 GiB |
+
+The buffers are those of `970` (compressed KV rows in fp16): 32K and 256K
+measured, 1M computed. The other columns follow from the formula.
 
 At the default limit (107.52 GiB, 110100 MiB) the 82 column already fits every
 row but 1M. `sudo sysctl iogpu.wired_limit_mb=0` restores the default, and the

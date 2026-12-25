@@ -3234,6 +3234,12 @@ worded differently; the perturbed old kernel also rewords one. The largest
 query, key or value over six images is 13.75, against fp16's 65504, so
 #1440's F32 tiles are not needed.
 
+**Parity against upstream `dd23541`.** Ten of eleven prompts token-identical;
+the eleventh differs only through `940`'s tokenizer (docs/upstream-prs.md,
+Child divergences). The speed gate tripped on the short-answer prompts 3, 4
+and 5, as at the `3ac9b79` sync; five alternating runs of `main` before and
+after these changes give 18.5/18.4, 25.9/25.9 and 12.9/12.6 t/s.
+
 ## Adding a row
 
 1. `SF_PARITY_FLAGS=--ssd-streaming tools/parity-check.sh sf-ds4-1flash` from

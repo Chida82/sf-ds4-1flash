@@ -201,8 +201,9 @@ after token-by-token rows.
   cold.
 - A process's first prefill costs about 4.5 s more than later ones, once per
   process; the cause is not established.
-- Disk KV checkpoints: 23-49 MiB per request, stored in 16-22 ms and loaded
-  in 10-16 ms. The end-to-end saving of a cache hit has never been isolated.
+- Disk KV checkpoints: 18 MiB at 2048 tokens, 28 at 4800, 64 at 14600 (fp16
+  rows, `970`; 23, 40 and 100 before). At the old sizes a store took 16-22 ms
+  and a load 10-16 ms. The end-to-end saving of a cache hit has never been isolated.
 - Under SSD streaming the server does not batch sessions: N sessions decode
   one after another (`ds41_sessions_batch_supported`; docs/SERVER.md,
   "Ordered fallback").
@@ -210,8 +211,8 @@ after token-by-token rows.
 ### Memory (measured)
 
 Static weights 9.37 GiB, read by every token and locked. Expert cache 72.40
-GiB (7810 slots) at `80GB`. Prefill reserve 7.12 GiB. Context buffers 7.89 GiB
-at 32K, 10.38 at 256K. Free memory sits under 1 GiB; the file cache is the
+GiB (7810 slots) at `80GB`. Prefill reserve 7.12 GiB. Context buffers 7.81 GiB
+at 32K, 9.75 at 256K. Free memory sits under 1 GiB; the file cache is the
 only headroom. Details in `AGENTS.md`, "SSD streaming is not optional".
 
 ## Determinism
@@ -222,7 +223,10 @@ only headroom. Details in `AGENTS.md`, "SSD streaming is not optional".
   kernels round differently, so the same text sent as one prompt or as
   appends of different sizes can produce different, equally valid outputs.
   Change `770` moved logits by up to 1.37 and diverged 16 greedy tokens.
-- Greedy output is token-identical to upstream ds4 on the parity prompts.
+- Greedy output is token-identical to upstream ds4 on ASCII prompts. Text with
+  other punctuation, symbols or numbers is cut as the official tokenizer does
+  (`940`), upstream does not yet (its PR #1346): the 5K parity prompt, which
+  has one `»`, diverges for that reason alone.
 - Steering evaluations saw about 3 of 44 judged labels flip between identical
   runs (`com-steering/kpi.md`); the cause is not established.
 

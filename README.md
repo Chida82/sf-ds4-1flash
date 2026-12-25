@@ -41,8 +41,8 @@ and tested on is an Apple M5 Max.
 The smaller tree is also what makes the rest of this work possible: open pull
 requests on ds4 are analysed against this one model and ported where they hold
 up (`docs/upstream-prs.md` records the verdicts), and further improvements are
-investigated for Apple Silicon. None of it changed what the model writes:
-every speed-up so far keeps the output bit for bit identical (see "Speed
+investigated for Apple Silicon. None of it trades quality for speed:
+every text speed-up so far keeps the output bit for bit identical (see "Speed
 without changing the output" below).
 
 ## Speed
@@ -155,7 +155,8 @@ protocol). Here single sf runs read 0.08-0.33 s, and the medians per frontier
 0.12-0.14 s. Against ds4's 0.28-0.72 s the comparison holds; between the two
 sf columns the differences are within that noise.
 
-Greedy output is token-identical to ds4 (parity oracle, ten prompts).
+Greedy output is token-identical to ds4 on ASCII prompts (parity oracle, ten
+of eleven; the eleventh is explained below).
 
 **How it was measured** on 2026-12-19 by `speed-bench/readme_bench.py sweep`.
 The builds compared are ds4 at the merge-base `3ac9b79` and this child at
@@ -198,19 +199,32 @@ comparison conditions, and benchmark commands.
 
 ## Speed without changing the output
 
-**Every performance change so far has left the model's output bit for bit
-identical.** No precision is traded for speed: no lower-precision KV cache, no
-approximate kernel, no route that changes a single logit.
+**On text, every performance change so far has left the model's output bit for
+bit identical.** No precision is traded for speed: no approximate kernel, no
+route that changes a single logit. The compressed KV rows are stored in fp16,
+which holds every value the model's own FP4 format can produce, exactly.
+
+Two changes do move the output, and neither lowers its precision:
+- **Text with non-ASCII punctuation, symbols or numbers** is cut into tokens as
+  DeepSeek's official tokenizer does. ds4 cuts it differently, so there the
+  output can differ from ds4's. One of the eleven parity prompts does: a `»`
+  before a blank line is one token here and in the official tokenizer, two in
+  ds4. Without this change its output is identical too.
+- **Images** go through a faster attention kernel, within 1e-6 of a
+  double-precision reference. The encoder rounds to BF16 at every layer, so
+  the image embeddings move by 1-3%, as much as the previous kernel's did
+  under a change of 5e-7 (`speed-bench/perf-record.md`, 930-980).
 
 | Path | Guarantee |
 |---|---|
-| Prefill and decode | logits **bit-identical** to the build before each step (`speed-bench/ab_bench.py --bitwise`); every step in `speed-bench/perf-record.md` passed that bitwise gate |
-| Against upstream ds4 | greedy output **token-identical** to ds4 at the merge-base (StarForge parity oracle, ten prompts) |
+| Prefill and decode of text | logits **bit-identical** to the build before each step (`speed-bench/ab_bench.py --bitwise`); every step in `speed-bench/perf-record.md` passed that bitwise gate |
+| Against upstream ds4 | greedy output **token-identical** to ds4 at the merge-base on ASCII prompts (StarForge parity oracle, ten of eleven prompts; the other one has the `»` above) |
 
 **How it is checked.** Every change goes through four checks:
-- the StarForge parity oracle (`tools/parity-check.sh`) runs ten prompts
-  greedily on this child and on upstream ds4 at the child's merge-base, with
-  the same GGUF, and requires token-identical output;
+- the StarForge parity oracle (`tools/parity-check.sh`) runs eleven
+  prompts greedily on this child and on upstream ds4 at the child's merge-base, with
+  the same GGUF, and requires token-identical output, except where the
+  tokenizers differ;
 - the A/B harness requires identical tokens against the previous build, and
   bit-identical logits (`--bitwise`) when a change claims it;
 - every runtime switch that turns a speed-up off is checked with
@@ -238,7 +252,7 @@ enclosures and links will give different figures.
   copying the GGUF with a tool that keeps the old modification time.
 - **Less wear on the internal SSD.** Reading does not wear an SSD; writing
   does. During inference the server writes only its disk KV cache, 1-2
-  checkpoints of 23-49 MiB per request. A Mac's internal SSD is soldered to the
+  checkpoints per request, 18 MiB each at 2048 tokens and 64 at 14600. A Mac's internal SSD is soldered to the
   board, so put that cache on the replaceable drive with `--kv-disk-dir`. On
   APFS it costs nothing: a store takes 6.5 ms less than on the internal SSD,
   a load 4 ms more.
@@ -338,7 +352,7 @@ refuses to start when the copy is configured. Without the copy, the server
 logs that it cannot create the cache directory and runs without a disk cache.
 The drive slows to about 1 GB/s only after 45-50 GiB
 written in one continuous burst, while its fast write cache is full
-([docs/ssd.md](docs/ssd.md)). The KV cache writes 23-49 MiB at a time, so it
+([docs/ssd.md](docs/ssd.md)). The KV cache writes tens of MiB at a time, so it
 never gets there; copying the 341 GiB GGUF does. The measurements are in
 [speed-bench/perf-record.md](speed-bench/perf-record.md) (Dual-drive prefill
 after 132, KV cache placement after 150, External drive on APFS).
@@ -384,11 +398,11 @@ Why these values:
   - at 86 the engine's own pages started to be compressed, and macOS fell to
     7.5 GiB available at the prefill peak.
 - **No `sysctl`.** At `80GB` a 256K context fits the default Metal working
-  set: it needs 106300 MiB, and the default is 110100. A larger cache needs
+  set: it needs 105600 MiB, and the default is 110100. A larger cache needs
   `sudo sysctl iogpu.wired_limit_mb`; [docs/MacM5.md](docs/MacM5.md) gives the
   value per cache and context.
-- **256K allocated**, as a long session needs. Its buffers take 10.38 GiB,
-  against 7.89 GiB at 32K.
+- **256K allocated**, as a long session needs. Its buffers take 9.75 GiB,
+  against 7.81 GiB at 32K.
 
 Results, measured on 2026-12-19 in the same `readme_bench.py sweep` session as
 **Against ds4** (five runs, medians), with the same rows:
