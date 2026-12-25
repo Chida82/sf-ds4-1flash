@@ -864,6 +864,7 @@ typedef struct {
     bool ignore_eos;
     int cache_read_tokens;
     int cache_write_tokens;
+    const char *stop_sequence; /* Client stop sequence that ended the output, or NULL. */
     ds4_think_mode think_mode;
     bool has_tools;
     bool prompt_preserves_reasoning;
@@ -895,6 +896,14 @@ typedef struct {
     stop_list anthropic_live_call_ids;
     char *anthropic_live_suffix_text;
     text_ranges anthropic_live_suffix_ranges;
+    /* What proves that a replayed tool turn belongs to the live frontier
+     * (tool_history_key): this request's whole input, remembered with the
+     * frontier it generates, and its input before the pending assistant turn,
+     * which must equal the remembered one. tool_delta_only: only tool results
+     * were sent, so there is no history to compare. */
+    char *tool_input_key;
+    char *tool_parent_key;
+    bool tool_delta_only;
     tool_replay_stats tool_replay;
 } request;
 
@@ -1068,6 +1077,8 @@ static void request_free(request *r) {
     free(r->anthropic_live_call_ids.v);
     free(r->anthropic_live_suffix_text);
     text_ranges_free(&r->anthropic_live_suffix_ranges);
+    free(r->tool_input_key);
+    free(r->tool_parent_key);
     tool_schema_orders_free(&r->tool_orders);
     memset(r, 0, sizeof(*r));
 }
@@ -3445,6 +3456,59 @@ static bool responses_validate_tool_outputs(server *s, const chat_msgs *msgs,
     return ok;
 }
 
+/* The first `len` messages as one comparable text. A tool-call id says which
+ * call a result answers, not that the history before it is still the one the
+ * live session holds: a client that compacts its history keeps the last ids.
+ *
+ * Reasoning is left out, since clients may drop it from a replay. Image
+ * markers are request-local and are masked; the probe compares the images'
+ * fingerprints. Call it before tool_memory_attach_to_messages(), which
+ * replaces the client's calls with sampled bytes. NULL means no proof. */
+static char *tool_history_key(const request *r, const chat_msgs *msgs, int len,
+                              const char *tool_schemas) {
+    chat_msgs view = {.v = xmalloc((size_t)(len ? len : 1) * sizeof(chat_msg)),
+                      .len = len, .cap = len};
+    for (int i = 0; i < len; i++) {
+        view.v[i] = msgs->v[i];
+        view.v[i].reasoning = NULL;
+    }
+    /* Claude Code opens the system prompt with a line that can change at each
+     * request; compared, it would turn every turn into a full prefill. */
+    static const char billing[] = "x-anthropic-billing-header:";
+    if (len && role_is_system(view.v[0].role) && view.v[0].content &&
+        !strncmp(view.v[0].content, billing, sizeof(billing) - 1))
+        view.v[0].content += strcspn(view.v[0].content, "\n");
+    char *key = render_chat_prompt_text_for_syntax(r->model_syntax, &view, tool_schemas,
+                                                   &r->tool_orders, r->think_mode, NULL);
+    for (int i = 0; key && i < len; i++) {
+        const server_image_inputs *images = &view.v[i].images;
+        for (size_t j = 0; key && j < images->len; j++) {
+            char *at = strstr(key, images->v[j].marker);
+            if (at) {
+                memset(at, '\036', strlen(images->v[j].marker));
+            } else {
+                free(key);
+                key = NULL;
+            }
+        }
+    }
+    free(view.v);
+    return key;
+}
+
+/* `tail_start`: first of the trailing tool results, or msgs->len. */
+static void tool_history_prepare(request *r, const chat_msgs *msgs, int tail_start,
+                                 const char *tool_schemas) {
+    int history = tail_start;
+    while (history > 0 && role_is_system(msgs->v[history - 1].role)) history--;
+    r->tool_delta_only = history == 0 && tail_start < msgs->len;
+    if (r->tool_delta_only) return;
+    r->tool_input_key = tool_history_key(r, msgs, msgs->len, tool_schemas);
+    if (tail_start > 0 && tail_start < msgs->len &&
+        !strcmp(msgs->v[tail_start - 1].role, "assistant"))
+        r->tool_parent_key = tool_history_key(r, msgs, tail_start - 1, tool_schemas);
+}
+
 /* Record the call ids and suffix candidate for a live Responses continuation.
  *
  * This only prepares evidence.  generate_job() later checks that the live
@@ -3452,7 +3516,8 @@ static bool responses_validate_tool_outputs(server *s, const chat_msgs *msgs,
  * it.  If another request already replaced the session, normal token/text/disk
  * prefix matching handles the request instead. */
 static void responses_prepare_live_continuation(server *s, request *r,
-                                                const chat_msgs *msgs) {
+                                                const chat_msgs *msgs,
+                                                const char *tool_schemas) {
     if (!r || r->api != API_RESPONSES || !msgs || msgs->len == 0) return;
 
     int tail_start = msgs->len;
@@ -3461,6 +3526,7 @@ static void responses_prepare_live_continuation(server *s, request *r,
         if (strcmp(m->role, "tool") && strcmp(m->role, "function")) break;
         tail_start--;
     }
+    tool_history_prepare(r, msgs, tail_start, tool_schemas);
     if (tail_start == msgs->len) return;
 
     stop_list_clear(&r->responses_live_call_ids);
@@ -3555,7 +3621,8 @@ static bool anthropic_validate_tool_results(server *s, const chat_msgs *msgs,
  * frontier, generate_job() can skip replay matching entirely and append just
  * EOS + tool_result + next assistant prefix to the real KV. */
 static void anthropic_prepare_live_continuation(server *s, request *r,
-                                                const chat_msgs *msgs) {
+                                                const chat_msgs *msgs,
+                                                const char *tool_schemas) {
     if (!r || r->api != API_ANTHROPIC || !msgs || msgs->len == 0) return;
 
     int tail_end = msgs->len;
@@ -3566,6 +3633,8 @@ static void anthropic_prepare_live_continuation(server *s, request *r,
     {
         tail_start--;
     }
+    tool_history_prepare(r, msgs, tail_start == tail_end ? msgs->len : tail_start,
+                         tool_schemas);
     if (tail_start == tail_end) return;
 
     stop_list_clear(&r->anthropic_live_call_ids);
@@ -3984,9 +4053,9 @@ static bool parse_anthropic_request(ds4_engine *e, server *s, const char *body, 
         return false;
     }
     kv_cache_restore_tool_memory_for_messages(s, model_id_split(r->model, NULL), &msgs);
-    tool_memory_attach_to_messages(s, &msgs, &r->tool_replay);
-    anthropic_prepare_live_continuation(s, r, &msgs);
     const char *active_tool_schemas = r->has_tools ? tool_schemas : NULL;
+    anthropic_prepare_live_continuation(s, r, &msgs, active_tool_schemas);
+    tool_memory_attach_to_messages(s, &msgs, &r->tool_replay);
     r->prompt_preserves_reasoning =
         chat_history_uses_tool_context(&msgs, active_tool_schemas);
     r->prompt_text = render_chat_prompt_text_for_syntax(
@@ -5015,10 +5084,10 @@ static bool parse_responses_request(ds4_engine *e, server *s, const char *body, 
         return false;
     }
     kv_cache_restore_tool_memory_for_messages(s, model_id_split(r->model, NULL), &msgs);
+    responses_prepare_live_continuation(s, r, &msgs, active_tool_schemas);
     tool_memory_attach_to_messages(s, &msgs, &r->tool_replay);
     r->prompt_preserves_reasoning =
         chat_history_uses_tool_context(&msgs, active_tool_schemas);
-    responses_prepare_live_continuation(s, r, &msgs);
     r->prompt_text = render_chat_prompt_text_for_syntax(
         r->model_syntax, &msgs, active_tool_schemas,
         &r->tool_orders, r->think_mode, &r->prompt_ranges);
@@ -7947,7 +8016,7 @@ static bool responses_sse_completed(int fd, const request *r,
         buf_puts(&b, ",\"error\":{\"code\":\"server_error\","
                      "\"message\":\"generation failed\"}");
     } else if (!strcmp(event_type, "response.incomplete")) {
-        buf_puts(&b, ",\"incomplete_details\":{\"reason\":\"max_tokens\"}");
+        buf_puts(&b, ",\"incomplete_details\":{\"reason\":\"max_output_tokens\"}");
     }
     const char *item_status = responses_item_status_for_finish(finish);
     buf_puts(&b, ",\"output\":[");
@@ -8221,7 +8290,7 @@ static bool responses_final_response(int fd, bool enable_cors,
         buf_puts(&b, ",\"error\":{\"code\":\"server_error\","
                      "\"message\":\"generation failed\"}");
     } else if (finish && !strcmp(finish, "length")) {
-        buf_puts(&b, ",\"incomplete_details\":{\"reason\":\"max_tokens\"}");
+        buf_puts(&b, ",\"incomplete_details\":{\"reason\":\"max_output_tokens\"}");
     }
     buf_puts(&b, ",\"output\":[");
     bool wrote = false;
@@ -8306,10 +8375,16 @@ static bool final_response(int fd, bool enable_cors,
     return ok;
 }
 
-static const char *anthropic_stop_reason(const char *finish) {
+static const char *anthropic_stop_reason(const request *r, const char *finish) {
     if (finish && !strcmp(finish, "tool_calls")) return "tool_use";
     if (finish && !strcmp(finish, "length")) return "max_tokens";
+    if (r && r->stop_sequence) return "stop_sequence";
     return "end_turn";
+}
+
+static void append_anthropic_stop_sequence(buf *b, const request *r) {
+    if (r && r->stop_sequence) json_escape(b, r->stop_sequence);
+    else buf_puts(b, "null");
 }
 
 static void append_anthropic_tool_use(buf *b, const tool_call *tc, const char *id_prefix, int i,
@@ -8381,18 +8456,38 @@ static void append_anthropic_usage_json(buf *b, const request *r,
                input_tokens, completion_tokens, cache_read_tokens, cache_write_tokens);
 }
 
+static bool anthropic_api_error_response(int fd, bool enable_cors,
+                                         int code, const char *msg) {
+    const char *message = msg && msg[0] ? msg : "generation failed";
+    buf b = {0};
+    buf_puts(&b, "{\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":");
+    json_escape(&b, message);
+    buf_puts(&b, "}}\n");
+    bool ok = http_response(fd, enable_cors, code, "application/json", b.ptr);
+    buf_free(&b);
+    return ok;
+}
+
 static bool anthropic_final_response(int fd, bool enable_cors,
                                      const request *r, const char *id, const char *text,
                                      const char *reasoning, const tool_calls *calls, const char *finish,
+                                     const char *err_msg,
                                      int prompt_tokens, int completion_tokens) {
+    /* Anthropic stop_reason has no error value; surface generation faults with
+     * the API error envelope instead of reporting a normal 200 end_turn. */
+    if (finish && !strcmp(finish, "error")) {
+        return anthropic_api_error_response(fd, enable_cors, 500, err_msg);
+    }
     buf b = {0};
     buf_printf(&b, "{\"id\":\"%s\",\"type\":\"message\",\"role\":\"assistant\",\"model\":", id);
     json_escape(&b, r->model);
     buf_puts(&b, ",\"content\":");
     append_anthropic_content(&b, text, reasoning, calls, id, &r->tool_orders);
     buf_puts(&b, ",\"stop_reason\":");
-    json_escape(&b, anthropic_stop_reason(finish));
-    buf_puts(&b, ",\"stop_sequence\":null,\"usage\":");
+    json_escape(&b, anthropic_stop_reason(r, finish));
+    buf_puts(&b, ",\"stop_sequence\":");
+    append_anthropic_stop_sequence(&b, r);
+    buf_puts(&b, ",\"usage\":");
     append_anthropic_usage_json(&b, r, prompt_tokens, completion_tokens);
     buf_puts(&b, "}\n");
     bool ok = http_response(fd, enable_cors, 200, "application/json", b.ptr);
@@ -9092,12 +9187,14 @@ static bool anthropic_sse_tool_blocks_live(int fd, const request *r, const char 
     return true;
 }
 
-static bool anthropic_sse_stop_live(int fd, const char *finish,
+static bool anthropic_sse_stop_live(int fd, const request *r, const char *finish,
                                     int completion_tokens) {
     buf b = {0};
     buf_puts(&b, "{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":");
-    json_escape(&b, anthropic_stop_reason(finish));
-    buf_puts(&b, ",\"stop_sequence\":null},\"usage\":{\"output_tokens\":");
+    json_escape(&b, anthropic_stop_reason(r, finish));
+    buf_puts(&b, ",\"stop_sequence\":");
+    append_anthropic_stop_sequence(&b, r);
+    buf_puts(&b, "},\"usage\":{\"output_tokens\":");
     buf_printf(&b, "%d}}", completion_tokens);
     bool ok = sse_event(fd, "message_delta", b.ptr);
     buf_free(&b);
@@ -9108,7 +9205,14 @@ static bool anthropic_sse_stop_live(int fd, const char *finish,
 static bool anthropic_sse_finish_live(int fd, server *s, const request *r, const char *id,
                                       anthropic_stream *st, const char *raw,
                                       size_t raw_len, const tool_calls *calls,
-                                      const char *finish, int completion_tokens) {
+                                      const char *finish, const char *err_msg,
+                                      int completion_tokens) {
+    /* Terminate failed Anthropic streams with an error event instead of
+     * emitting message_delta(stop_reason=end_turn) and message_stop. */
+    if (finish && !strcmp(finish, "error")) {
+        const char *message = err_msg && err_msg[0] ? err_msg : "generation failed";
+        return sse_error_event(fd, r, message);
+    }
     if (!anthropic_sse_stream_update(fd, s, r, id, st, raw, raw_len, true)) return false;
 
     if (st->sent_thinking && !st->sent_text && (!calls || calls->len == 0)) {
@@ -9117,7 +9221,7 @@ static bool anthropic_sse_finish_live(int fd, server *s, const request *r, const
     }
 
     if (!anthropic_sse_tool_blocks_live(fd, r, id, st, calls)) return false;
-    return anthropic_sse_stop_live(fd, finish, completion_tokens);
+    return anthropic_sse_stop_live(fd, r, finish, completion_tokens);
 }
 
 static double now_sec(void) {
@@ -9260,6 +9364,9 @@ typedef struct {
      * result for these ids is a direct protocol continuation and should not
      * trigger prompt-prefix matching or checkpoint canonicalization. */
     stop_list call_ids;
+    /* tool_input_key of the request that generated the frontier; NULL when
+     * that request carried only tool results. */
+    char *parent_key;
 } live_tool_state;
 
 typedef struct {
@@ -9718,6 +9825,8 @@ static void tool_memory_free(tool_memory *m) {
 static void live_tool_state_clear_locked(live_tool_state *st) {
     if (!st) return;
     stop_list_clear(&st->call_ids);
+    free(st->parent_key);
+    st->parent_key = NULL;
     free(st->visible_text);
     st->visible_text = NULL;
     st->visible_len = 0;
@@ -9783,6 +9892,8 @@ static void responses_live_remember(server *s, server_slot *slot,
     slot->responses_live.visible_text = key;
     slot->responses_live.visible_len = key ? strlen(key) : 0;
     slot->responses_live.images = images;
+    if (req->tool_input_key)
+        slot->responses_live.parent_key = xstrdup(req->tool_input_key);
     if (calls) {
         for (int i = 0; i < calls->len; i++) {
             id_list_push_unique(&slot->responses_live.call_ids, calls->v[i].id);
@@ -9794,10 +9905,12 @@ static void responses_live_remember(server *s, server_slot *slot,
 }
 
 static void anthropic_live_remember(server *s, server_slot *slot,
-                                    const tool_calls *calls) {
+                                    const tool_calls *calls, const request *req) {
     if (!s || !slot || !calls || calls->len == 0) return;
     pthread_mutex_lock(&s->tool_mu);
     live_tool_state_clear_locked(&slot->anthropic_live);
+    if (req->tool_input_key)
+        slot->anthropic_live.parent_key = xstrdup(req->tool_input_key);
     for (int i = 0; i < calls->len; i++) {
         id_list_push_unique(&slot->anthropic_live.call_ids, calls->v[i].id);
     }
@@ -10900,10 +11013,11 @@ static bool build_live_prompt_suffix(server *s, server_slot *slot,
  *   visible transcript remembered at the live frontier.
  * - responses-tool-output: some clients send just the new tool outputs
  *   after a tool call; the call_id set itself is the protocol binding to
- *   the previous live assistant output.
+ *   the previous live assistant output. A request that also replays the
+ *   history must replay the one the frontier came from.
  * - anthropic-tool-output: /v1/messages has no server-side response object,
  *   but tool_use_id is a precise continuation handle inside a live local
- *   agent loop.
+ *   agent loop, under the same condition on the replayed history.
  * - memory-rewind (GLM only): the prompt is a strict truncation of the
  *   checkpoint; the live KV is rewound and the final prompt token
  *   reevaluated.
@@ -10942,6 +11056,12 @@ typedef struct {
     size_t suffix_off;  /* text tiers: byte offset of the new suffix text */
     int matched_ids;    /* tool-output tiers: number of bound call ids */
 } slot_reuse;
+
+static bool tool_history_matches(const live_tool_state *live, const request *req) {
+    return req->tool_delta_only ||
+           (live->parent_key && req->tool_parent_key &&
+            !strcmp(live->parent_key, req->tool_parent_key));
+}
 
 static slot_reuse slot_probe_reuse_locked(server *s, server_slot *slot,
                                           const request *req) {
@@ -11005,6 +11125,7 @@ static slot_reuse slot_probe_reuse_locked(server *s, server_slot *slot,
 
     if (req->api == API_RESPONSES && req->responses_live_suffix_text &&
         req->responses_live_call_ids.len > 0 &&
+        tool_history_matches(&slot->responses_live, req) &&
         responses_live_matches_request_locked(slot,
                                               &req->responses_live_call_ids,
                                               live_pos))
@@ -11017,6 +11138,7 @@ static slot_reuse slot_probe_reuse_locked(server *s, server_slot *slot,
 
     if (req->api == API_ANTHROPIC && req->anthropic_live_suffix_text &&
         req->anthropic_live_call_ids.len > 0 &&
+        tool_history_matches(&slot->anthropic_live, req) &&
         anthropic_live_matches_request_locked(slot,
                                               &req->anthropic_live_call_ids,
                                               live_pos))
@@ -13116,6 +13238,7 @@ decode_again:
     bool saw_tool_end = false;
     bool saw_orphan_tool_end = false;
     bool client_stop = false;
+    j->req.stop_sequence = NULL;
     size_t tool_scan_from = 0;
     int next_tool_progress = 128;
     int next_decode_log = 50;
@@ -13391,7 +13514,13 @@ decode_again:
             }
 
             if (hit_stop) {
-                (void)stop_len;
+                for (int i = 0; i < j->req.stops.len; i++) {
+                    if (strlen(j->req.stops.v[i]) == stop_len &&
+                        !memcmp(text.ptr + stop_pos, j->req.stops.v[i], stop_len)) {
+                        j->req.stop_sequence = j->req.stops.v[i];
+                        break;
+                    }
+                }
                 finish = "stop";
                 stop_detail = "client stop sequence";
                 client_stop = true;
@@ -13747,7 +13876,7 @@ decode_again:
         if (parsed_calls.len && strcmp(final_finish, "error") &&
             strcmp(final_finish, "length"))
         {
-            anthropic_live_remember(s, slot, &parsed_calls);
+            anthropic_live_remember(s, slot, &parsed_calls, &j->req);
         } else {
             anthropic_live_clear(s, slot);
         }
@@ -13784,7 +13913,7 @@ decode_again:
         if (j->req.api == API_ANTHROPIC) {
             response_ok = anthropic_sse_finish_live(j->fd, s, &j->req, id, &anthropic_live,
                                                     view.text.ptr ? view.text.ptr : "", view.text.len,
-                                                    &parsed_calls, final_finish, completion);
+                                                    &parsed_calls, final_finish, err, completion);
         } else if (openai_live_chat) {
             response_ok = openai_sse_finish_live(j->fd, s, &j->req, id, &openai_live,
                                                  view.text.ptr ? view.text.ptr : "", view.text.len,
@@ -13817,7 +13946,7 @@ decode_again:
         response_ok = anthropic_final_response(j->fd, s->enable_cors, &j->req, id,
                                                parsed_content ? parsed_content : (text.ptr ? text.ptr : ""),
                                                parsed_reasoning,
-                                               &parsed_calls, final_finish,
+                                               &parsed_calls, final_finish, err,
                                                prompt_tokens, completion);
     } else if (response_ok && j->req.api == API_RESPONSES) {
         response_ok = responses_final_response(j->fd, s->enable_cors, &j->req, id,
@@ -15713,6 +15842,7 @@ static void test_slot_probe_live_state_tiers(void) {
         id_list_push_unique(&slot.responses_live.call_ids, "call-abc");
         job j = {0};
         j.req.api = API_RESPONSES;
+        j.req.tool_delta_only = true;
         j.req.responses_live_suffix_text = xstrdup(" tool-out");
         id_list_push_unique(&j.req.responses_live_call_ids, "call-abc");
         ds4_tokens_push(&j.req.prompt, 999);
@@ -15742,6 +15872,7 @@ static void test_slot_probe_live_state_tiers(void) {
         id_list_push_unique(&slot.anthropic_live.call_ids, "toolu-1");
         job j = {0};
         j.req.api = API_ANTHROPIC;
+        j.req.tool_delta_only = true;
         j.req.anthropic_live_suffix_text = xstrdup(" result");
         id_list_push_unique(&j.req.anthropic_live_call_ids, "toolu-1");
         ds4_tokens_push(&j.req.prompt, 999);
@@ -16516,7 +16647,7 @@ static void test_anthropic_live_stream_sends_incremental_blocks(void) {
     tool_calls calls = make_swapped_bash_call();
     TEST_ASSERT(anthropic_sse_finish_live(sv[0], NULL, &r, "msg_test", &st,
                                           raw, strlen(raw), &calls,
-                                          "tool_calls", 8));
+                                          "tool_calls", NULL, 8));
     shutdown(sv[0], SHUT_WR);
     char *out = read_socket_text(sv[1]);
 
@@ -16567,7 +16698,7 @@ static void test_anthropic_stream_reroutes_second_reasoning_pass(void) {
     const char *complete = "first pass</think>escaped draft</think>final answer";
     TEST_ASSERT(anthropic_sse_finish_live(sv[0], NULL, &r, "msg_second_think",
                                           &st, complete, strlen(complete), NULL,
-                                          "stop", 9));
+                                          "stop", NULL, 9));
     shutdown(sv[0], SHUT_WR);
     char *out = read_socket_text(sv[1]);
 
@@ -16629,7 +16760,7 @@ static void test_anthropic_tool_stream_sends_live_tool_use(void) {
     TEST_ASSERT(!strncmp(calls.v[0].id, "toolu_", 6));
     TEST_ASSERT(anthropic_sse_finish_live(sv[0], NULL, &r, "msg_tool", &st,
                                           raw_complete, strlen(raw_complete),
-                                          &calls, "tool_calls", 5));
+                                          &calls, "tool_calls", NULL, 5));
     shutdown(sv[0], SHUT_WR);
     char *out = read_socket_text(sv[1]);
 
@@ -16669,6 +16800,66 @@ static void test_anthropic_tool_stream_sends_live_tool_use(void) {
     close(sv[1]);
 }
 
+static void test_anthropic_reports_client_stop_sequence(void) {
+    request r;
+    request_init(&r, REQ_CHAT, 128);
+    r.api = API_ANTHROPIC;
+    r.think_mode = DS4_THINK_NONE;
+    r.stop_sequence = "5";
+
+    int sv[2];
+    TEST_ASSERT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+    if (sv[0] < 0 || sv[1] < 0) {
+        request_free(&r);
+        return;
+    }
+
+    TEST_ASSERT(anthropic_final_response(sv[0], false, &r, "msg_stop", "1, 2, 3, 4, ",
+                                         NULL, NULL, "stop", NULL, 10, 13));
+    shutdown(sv[0], SHUT_WR);
+    char *out = read_socket_text(sv[1]);
+    TEST_ASSERT(strstr(out, "\"stop_reason\":\"stop_sequence\",\"stop_sequence\":\"5\"") != NULL);
+    free(out);
+    close(sv[0]);
+    close(sv[1]);
+
+    TEST_ASSERT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+    if (sv[0] < 0 || sv[1] < 0) {
+        request_free(&r);
+        return;
+    }
+
+    anthropic_stream st;
+    const char *raw = "1, 2, 3, 4, ";
+    TEST_ASSERT(anthropic_sse_start_live(sv[0], &r, "msg_stop_stream", 10, &st));
+    TEST_ASSERT(anthropic_sse_finish_live(sv[0], NULL, &r, "msg_stop_stream", &st,
+                                          raw, strlen(raw), NULL, "stop", NULL, 13));
+    shutdown(sv[0], SHUT_WR);
+    out = read_socket_text(sv[1]);
+    TEST_ASSERT(strstr(out, "\"delta\":{\"stop_reason\":\"stop_sequence\",\"stop_sequence\":\"5\"}") != NULL);
+    free(out);
+    anthropic_stream_free(&st);
+    close(sv[0]);
+    close(sv[1]);
+
+    /* Without a matched stop sequence a plain stop is still end_turn. */
+    r.stop_sequence = NULL;
+    TEST_ASSERT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+    if (sv[0] < 0 || sv[1] < 0) {
+        request_free(&r);
+        return;
+    }
+    TEST_ASSERT(anthropic_final_response(sv[0], false, &r, "msg_end", "OK",
+                                         NULL, NULL, "stop", NULL, 10, 1));
+    shutdown(sv[0], SHUT_WR);
+    out = read_socket_text(sv[1]);
+    TEST_ASSERT(strstr(out, "\"stop_reason\":\"end_turn\",\"stop_sequence\":null") != NULL);
+    free(out);
+    close(sv[0]);
+    close(sv[1]);
+    request_free(&r);
+}
+
 static void test_anthropic_usage_reports_cache_details(void) {
     request r;
     request_init(&r, REQ_CHAT, 128);
@@ -16683,7 +16874,7 @@ static void test_anthropic_usage_reports_cache_details(void) {
         return;
     }
 
-    TEST_ASSERT(anthropic_final_response(sv[0], false, &r, "msg_usage", "OK", NULL, NULL, "stop", 10, 2));
+    TEST_ASSERT(anthropic_final_response(sv[0], false, &r, "msg_usage", "OK", NULL, NULL, "stop", NULL, 10, 2));
     shutdown(sv[0], SHUT_WR);
     char *out = read_socket_text(sv[1]);
 
@@ -16716,6 +16907,95 @@ static void test_anthropic_usage_reports_cache_details(void) {
     free(out);
     close(sv[0]);
     close(sv[1]);
+    request_free(&r);
+}
+
+static void test_anthropic_finish_error_surfaces_api_error(void) {
+    request r;
+    request_init(&r, REQ_CHAT, 128);
+    r.api = API_ANTHROPIC;
+
+    /* Non-streaming error with explicit message returns HTTP 500 api_error. */
+    int sv[2];
+    TEST_ASSERT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+    if (sv[0] >= 0 && sv[1] >= 0) {
+        TEST_ASSERT(anthropic_final_response(sv[0], false, &r, "msg_err",
+                                             "partial output", NULL, NULL,
+                                             "error", "decode returned no tokens",
+                                             10, 2));
+        shutdown(sv[0], SHUT_WR);
+        char *out = read_socket_text(sv[1]);
+        TEST_ASSERT(strstr(out, "HTTP/1.1 500 ") != NULL);
+        TEST_ASSERT(strstr(out, "\"type\":\"error\"") != NULL);
+        TEST_ASSERT(strstr(out, "\"type\":\"api_error\"") != NULL);
+        TEST_ASSERT(strstr(out, "\"message\":\"decode returned no tokens\"") != NULL);
+        TEST_ASSERT(strstr(out, "\"stop_reason\":\"end_turn\"") == NULL);
+        free(out);
+        close(sv[0]);
+        close(sv[1]);
+    }
+
+    /* Non-streaming error with empty message falls back to "generation failed". */
+    TEST_ASSERT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+    if (sv[0] >= 0 && sv[1] >= 0) {
+        TEST_ASSERT(anthropic_final_response(sv[0], false, &r, "msg_err_default",
+                                             "", NULL, NULL,
+                                             "error", "", 10, 0));
+        shutdown(sv[0], SHUT_WR);
+        char *out = read_socket_text(sv[1]);
+        TEST_ASSERT(strstr(out, "HTTP/1.1 500 ") != NULL);
+        TEST_ASSERT(strstr(out, "\"message\":\"generation failed\"") != NULL);
+        free(out);
+        close(sv[0]);
+        close(sv[1]);
+    }
+
+    /* Streaming error terminates with event: error instead of message_delta/stop. */
+    r.stream = true;
+    TEST_ASSERT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+    if (sv[0] >= 0 && sv[1] >= 0) {
+        anthropic_stream st;
+        TEST_ASSERT(anthropic_sse_start_live(sv[0], &r, "msg_err_stream", 10, &st));
+        const char *partial = "partial";
+        TEST_ASSERT(anthropic_sse_stream_update(sv[0], NULL, &r, "msg_err_stream", &st,
+                                                partial, strlen(partial), false));
+        TEST_ASSERT(anthropic_sse_finish_live(sv[0], NULL, &r, "msg_err_stream", &st,
+                                              partial, strlen(partial), NULL,
+                                              "error", "shutdown requested", 2));
+        shutdown(sv[0], SHUT_WR);
+        char *out = read_socket_text(sv[1]);
+        TEST_ASSERT(strstr(out, "event: error") != NULL);
+        TEST_ASSERT(strstr(out, "\"type\":\"error\"") != NULL);
+        TEST_ASSERT(strstr(out, "\"type\":\"api_error\"") != NULL);
+        TEST_ASSERT(strstr(out, "\"message\":\"shutdown requested\"") != NULL);
+        TEST_ASSERT(strstr(out, "event: message_delta") == NULL);
+        TEST_ASSERT(strstr(out, "event: message_stop") == NULL);
+        TEST_ASSERT(strstr(out, "\"stop_reason\":\"end_turn\"") == NULL);
+        free(out);
+        anthropic_stream_free(&st);
+        close(sv[0]);
+        close(sv[1]);
+    }
+
+    /* Streaming error with NULL message falls back to "generation failed". */
+    TEST_ASSERT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+    if (sv[0] >= 0 && sv[1] >= 0) {
+        anthropic_stream st;
+        TEST_ASSERT(anthropic_sse_start_live(sv[0], &r, "msg_err_stream_default", 10, &st));
+        TEST_ASSERT(anthropic_sse_finish_live(sv[0], NULL, &r, "msg_err_stream_default", &st,
+                                              "", 0, NULL,
+                                              "error", NULL, 0));
+        shutdown(sv[0], SHUT_WR);
+        char *out = read_socket_text(sv[1]);
+        TEST_ASSERT(strstr(out, "event: error") != NULL);
+        TEST_ASSERT(strstr(out, "\"message\":\"generation failed\"") != NULL);
+        TEST_ASSERT(strstr(out, "event: message_stop") == NULL);
+        free(out);
+        anthropic_stream_free(&st);
+        close(sv[0]);
+        close(sv[1]);
+    }
+
     request_free(&r);
 }
 
@@ -16897,6 +17177,49 @@ static void test_responses_usage_reports_cache_details(void) {
     TEST_ASSERT(strstr(out, "\"output_tokens\":2") != NULL);
     TEST_ASSERT(strstr(out, "\"total_tokens\":12") != NULL);
 
+    free(out);
+    responses_stream_free(&st);
+    close(sv[0]);
+    close(sv[1]);
+    request_free(&r);
+}
+
+static void test_responses_incomplete_reports_max_output_tokens(void) {
+    request r;
+    request_init(&r, REQ_CHAT, 128);
+    r.api = API_RESPONSES;
+
+    int sv[2];
+    TEST_ASSERT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+    if (sv[0] < 0 || sv[1] < 0) {
+        request_free(&r);
+        return;
+    }
+
+    TEST_ASSERT(responses_final_response(sv[0], false, &r, "resp_cut", "1, 2", NULL, NULL,
+                                         "length", 10, 3));
+    shutdown(sv[0], SHUT_WR);
+    char *out = read_socket_text(sv[1]);
+    TEST_ASSERT(strstr(out, "\"status\":\"incomplete\"") != NULL);
+    TEST_ASSERT(strstr(out, "\"incomplete_details\":{\"reason\":\"max_output_tokens\"}") != NULL);
+    free(out);
+    close(sv[0]);
+    close(sv[1]);
+
+    TEST_ASSERT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+    if (sv[0] < 0 || sv[1] < 0) {
+        request_free(&r);
+        return;
+    }
+
+    responses_stream st;
+    responses_stream_init(&r, &st);
+    TEST_ASSERT(responses_sse_completed(sv[0], &r, &st, NULL, NULL,
+                                        "length", 10, 3, 1234));
+    shutdown(sv[0], SHUT_WR);
+    out = read_socket_text(sv[1]);
+    TEST_ASSERT(strstr(out, "\"type\":\"response.incomplete\"") != NULL);
+    TEST_ASSERT(strstr(out, "\"incomplete_details\":{\"reason\":\"max_output_tokens\"}") != NULL);
     free(out);
     responses_stream_free(&st);
     close(sv[0]);
@@ -18578,7 +18901,7 @@ static void test_anthropic_live_tail_renders_tool_results_only(void) {
     system.content = xstrdup("You are terse.");
     chat_msgs_push(&msgs, system);
 
-    anthropic_prepare_live_continuation(NULL, &r, &msgs);
+    anthropic_prepare_live_continuation(NULL, &r, &msgs, NULL);
     TEST_ASSERT(r.anthropic_live_call_ids.len == 1);
     TEST_ASSERT(!strcmp(r.anthropic_live_call_ids.v[0], "toolu_live"));
     TEST_ASSERT(r.anthropic_live_suffix_text != NULL);
@@ -18758,7 +19081,7 @@ static void test_responses_live_tail_renders_tool_outputs_only(void) {
     tool.content = xstrdup("/tmp");
     chat_msgs_push(&msgs, tool);
 
-    responses_prepare_live_continuation(NULL, &r, &msgs);
+    responses_prepare_live_continuation(NULL, &r, &msgs, NULL);
     TEST_ASSERT(r.responses_live_call_ids.len == 1);
     TEST_ASSERT(!strcmp(r.responses_live_call_ids.v[0], "call_live"));
     TEST_ASSERT(r.responses_live_suffix_text != NULL);
@@ -21518,8 +21841,8 @@ static void test_deepseek41_live_result_order(void) {
             "{\"role\":\"tool\",\"tool_call_id\":\"a\",\"content\":\"FIRST\"}]";
         chat_msgs msgs = {0};
         TEST_ASSERT(anthropic ? parse_anthropic_messages(&json, &msgs) : parse_messages(&json, &msgs));
-        if (anthropic) anthropic_prepare_live_continuation(&s, &r, &msgs);
-        else responses_prepare_live_continuation(&s, &r, &msgs);
+        if (anthropic) anthropic_prepare_live_continuation(&s, &r, &msgs, NULL);
+        else responses_prepare_live_continuation(&s, &r, &msgs, NULL);
         const char *tail = anthropic ? r.anthropic_live_suffix_text : r.responses_live_suffix_text;
         TEST_ASSERT(tail && !strcmp(tail,
             "<｜end▁of▁sentence｜><｜User｜><tool_result>FIRST</tool_result>\n\n"
@@ -21535,7 +21858,135 @@ static void test_deepseek41_live_result_order(void) {
     pthread_mutex_destroy(&s.tool_mu);
 }
 
+/* A tool result continues the live session only with the history the call came
+ * from (tool_history_key). The prompt tokens never match, so any reuse here is
+ * the tool-output tier. */
+static slot_reuse_kind probe_tool_replay(server *s, server_slot *slot, bool anthropic,
+                                         const char *system, const char *messages,
+                                         const char *tools, bool remember) {
+    request r;
+    request_init(&r, REQ_CHAT, 128);
+    r.model_syntax = SERVER_MODEL_SYNTAX_DEEPSEEK41;
+    r.api = anthropic ? API_ANTHROPIC : API_RESPONSES;
+    r.think_mode = DS4_THINK_HIGH;
+    chat_msgs msgs = {0};
+    if (system) {
+        chat_msg m = {.role = xstrdup("system"), .content = xstrdup(system)};
+        chat_msgs_push(&msgs, m);
+    }
+    chat_msgs parsed = {0};
+    TEST_ASSERT(anthropic ? parse_anthropic_messages(&messages, &parsed) :
+                            parse_messages(&messages, &parsed));
+    for (int i = 0; i < parsed.len; i++) chat_msgs_push(&msgs, parsed.v[i]);
+    free(parsed.v);
+    if (anthropic) anthropic_prepare_live_continuation(s, &r, &msgs, tools);
+    else responses_prepare_live_continuation(s, &r, &msgs, tools);
+    ds4_tokens_push(&r.prompt, 999);
+    slot_reuse_kind kind = slot_probe_reuse_locked(s, slot, &r).kind;
+    if (remember) {
+        tool_calls calls = {0};
+        tool_call call = {.id = xstrdup("live"), .name = xstrdup("bash"),
+                          .arguments = xstrdup("{}")};
+        tool_calls_push(&calls, call);
+        if (anthropic) anthropic_live_remember(s, slot, &calls, &r);
+        else responses_live_remember(s, slot, "visible", &calls, &r);
+        tool_calls_free(&calls);
+    }
+    chat_msgs_free(&msgs);
+    request_free(&r);
+    return kind;
+}
+
+static void test_tool_replay_needs_same_history(void) {
+    static const char *const user[] = {"{\"role\":\"user\",\"content\":\"List the files.\"}",
+                                       "{\"role\":\"user\",\"content\":\"Summary: files listed.\"}"};
+    int checkpoint[10] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
+    for (int anthropic = 0; anthropic < 2; anthropic++) {
+        server s = {0};
+        pthread_mutex_init(&s.tool_mu, NULL);
+        server_slot slot = {0};
+        slot.session = ds4_session_new_test_checkpoint(checkpoint, 10);
+        const slot_reuse_kind reused = anthropic ? REUSE_ANTHROPIC_TOOL_OUTPUT :
+                                                   REUSE_RESPONSES_TOOL_OUTPUT;
+        /* An earlier turn, the pending call, and their results. */
+        const char *old = anthropic ?
+            "{\"role\":\"assistant\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"Hidden.\"},"
+            "{\"type\":\"tool_use\",\"id\":\"old\",\"name\":\"bash\",\"input\":{\"command\":\"ls\"}}]},"
+            "{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"old\",\"content\":\"a.c\"}]}" :
+            "{\"role\":\"assistant\",\"reasoning_content\":\"Hidden.\",\"tool_calls\":[{\"id\":\"old\",\"type\":\"function\","
+            "\"function\":{\"name\":\"bash\",\"arguments\":\"{\\\"command\\\":\\\"ls\\\"}\"}}]},"
+            "{\"role\":\"tool\",\"tool_call_id\":\"old\",\"content\":\"a.c\"}";
+        const char *old_silent = anthropic ? strstr(old, "{\"type\":\"tool_use\"") :
+                                             strstr(old, "\"tool_calls\"");
+        const char *open = anthropic ? "{\"role\":\"assistant\",\"content\":[" :
+                                       "{\"role\":\"assistant\",";
+        const char *call = anthropic ?
+            "{\"role\":\"assistant\",\"content\":[{\"type\":\"tool_use\",\"id\":\"live\",\"name\":\"bash\",\"input\":{}}]}" :
+            "{\"role\":\"assistant\",\"tool_calls\":[{\"id\":\"live\",\"type\":\"function\","
+            "\"function\":{\"name\":\"bash\",\"arguments\":\"{}\"}}]}";
+        const char *result = anthropic ?
+            "{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"live\",\"content\":\"b.c\"}]}" :
+            "{\"role\":\"tool\",\"tool_call_id\":\"live\",\"content\":\"b.c\"}";
+        buf input = {0}, same = {0}, silent = {0}, edited = {0}, cut = {0}, only = {0};
+        buf_printf(&input, "[%s,%s]", user[0], old);
+        buf_printf(&same, "[%s,%s,%s,%s]", user[0], old, call, result);
+        buf_printf(&silent, "[%s,%s%s,%s,%s]", user[0], open, old_silent, call, result);
+        buf_printf(&edited, "[%s,%s,%s,%s]", user[1], old, call, result);
+        buf_printf(&cut, "[%s,%s,%s]", user[0], call, result);
+        buf_printf(&only, "[%s]", result);
+        const char *sys = "x-anthropic-billing-header: cch=1;\nBe brief.";
+        #define PROBE(system, json, tools, remember) \
+            probe_tool_replay(&s, &slot, anthropic, system, json, tools, remember)
+        TEST_ASSERT(PROBE(sys, input.ptr, "{}", true) == REUSE_NONE);
+        TEST_ASSERT(PROBE(sys, same.ptr, "{}", false) == reused);
+        TEST_ASSERT(PROBE(sys, silent.ptr, "{}", false) == reused);
+        TEST_ASSERT(PROBE("x-anthropic-billing-header: cch=2;\nBe brief.",
+                          same.ptr, "{}", false) == reused);
+        TEST_ASSERT(PROBE(sys, edited.ptr, "{}", false) == REUSE_NONE);
+        TEST_ASSERT(PROBE(sys, cut.ptr, "{}", false) == REUSE_NONE);
+        TEST_ASSERT(PROBE("Be verbose.", same.ptr, "{}", false) == REUSE_NONE);
+        TEST_ASSERT(PROBE(sys, same.ptr, "{\"name\":\"x\"}", false) == REUSE_NONE);
+        /* Results only: nothing to compare. What that turn generates has no
+         * known history either, so a full replay after it is not reused. */
+        TEST_ASSERT(PROBE(NULL, only.ptr, "{}", true) == reused);
+        TEST_ASSERT(PROBE(NULL, only.ptr, "{}", false) == reused);
+        TEST_ASSERT(PROBE(sys, same.ptr, "{}", false) == REUSE_NONE);
+        #undef PROBE
+        /* Anthropic results-only requests repeat the system prompt. */
+        if (anthropic)
+            TEST_ASSERT(probe_tool_replay(&s, &slot, true, sys, only.ptr, "{}", false) == reused);
+        buf_free(&input); buf_free(&same); buf_free(&silent);
+        buf_free(&edited); buf_free(&cut); buf_free(&only);
+        live_tool_state_free(&slot.anthropic_live);
+        live_tool_state_free(&slot.responses_live);
+        ds4_session_free_test_checkpoint(slot.session);
+        pthread_mutex_destroy(&s.tool_mu);
+    }
+
+    /* Markers differ at each request and must not make histories differ. */
+    char *keys[2];
+    for (int i = 0; i < 2; i++) {
+        request r;
+        request_init(&r, REQ_CHAT, 128);
+        r.model_syntax = SERVER_MODEL_SYNTAX_DEEPSEEK41;
+        server_image_input image = {0};
+        strcpy(image.marker, i ? "NONCE-B" : "NONCE-A");
+        char text[32];
+        snprintf(text, sizeof(text), "see %s", image.marker);
+        chat_msg m = {.role = "user", .content = text};
+        m.images.v = &image;
+        m.images.len = 1;
+        chat_msgs msgs = {.v = &m, .len = 1, .cap = 1};
+        keys[i] = tool_history_key(&r, &msgs, 1, NULL);
+        request_free(&r);
+    }
+    TEST_ASSERT(keys[0] && keys[1] && !strcmp(keys[0], keys[1]));
+    free(keys[0]);
+    free(keys[1]);
+}
+
 static void ds4_server_unit_tests_run(void) {
+    test_tool_replay_needs_same_history();
     test_deepseek41_server_stream();
     test_deepseek41_server_tools();
     test_deepseek41_anthropic_results();
@@ -21589,11 +22040,14 @@ static void ds4_server_unit_tests_run(void) {
     test_anthropic_live_stream_sends_incremental_blocks();
     test_anthropic_stream_reroutes_second_reasoning_pass();
     test_anthropic_usage_reports_cache_details();
+    test_anthropic_reports_client_stop_sequence();
+    test_anthropic_finish_error_surfaces_api_error();
     test_anthropic_tool_stream_sends_live_tool_use();
     test_openai_tool_stream_sends_incremental_text();
     test_openai_stream_reroutes_second_reasoning_pass();
     test_openai_stream_usage_reports_cache_details();
     test_responses_usage_reports_cache_details();
+    test_responses_incomplete_reports_max_output_tokens();
     test_openai_chat_stream_splits_reasoning_without_tools();
     test_openai_tool_stream_sends_partial_arguments();
     test_openai_tool_stream_waits_for_incomplete_tool_tags();
