@@ -440,6 +440,9 @@ test-session-state: tests/test_session_state tests/test_session_state_gpu tests/
 ds4_test: ds4_test.o ds4_help.o ds4_kvstore.o rax.o $(CORE_OBJS)
 	$(CC) $(CFLAGS) -o $@ ds4_test.o ds4_help.o ds4_kvstore.o rax.o $(CORE_OBJS) $(METAL_LDLIBS)
 
+tests/test_kvstore_write: tests/test_kvstore_write.c ds4_kvstore.c ds4_kvstore.h ds4.h
+	$(CC) $(CFLAGS) -Wno-unused-function -o $@ tests/test_kvstore_write.c $(LDLIBS)
+
 tests/test_prompt_prefix.o: tests/test_prompt_prefix.c ds4_prompt_prefix.h
 	$(CC) $(CFLAGS) -I. -c -o $@ $<
 
@@ -472,12 +475,13 @@ env-check:
 # with DS4_TEST_MODEL set.
 test: env-check ds4_test $(BIN)-eval q4k-dot-test mxfp4-dot-test test-session-state test-engram \
 	tests/test_deepseek4_vision_image tests/test_image_decode \
-	tests/test_prompt_prefix tests/test_server_text_encoding $(SAMPLING_TEST) $(BIN) $(BIN)-server $(BIN)-bench \
+	tests/test_prompt_prefix tests/test_kvstore_write tests/test_server_text_encoding $(SAMPLING_TEST) $(BIN) $(BIN)-server $(BIN)-bench \
 	tests/test_metal_slab_residency tests/test_deepseek41_prefill tests/test_deepseek41_graph
 	./$(BIN)-eval --validate-cases
 	./$(BIN)-eval --self-test-extractors
 	./ds4_test --server
 	./tests/test_prompt_prefix
+	./tests/test_kvstore_write
 	./tests/test_server_text_encoding
 	./tests/test_sampling
 	./tests/test_deepseek4_vision_image
@@ -524,7 +528,7 @@ clean:
 	      tests/test_metal_tp_cancel tests/test_metal_tp_bulk \
 	      tests/test_deepseek41_metal tests/test_deepseek41_gguf tests/test_deepseek41_graph \
 	      tests/test_deepseek41_cli tests/test_deepseek41_prefill \
-	      tests/test_deepseek4_vision_image tests/test_image_decode tests/test_prompt_prefix \
+	      tests/test_deepseek4_vision_image tests/test_image_decode tests/test_prompt_prefix tests/test_kvstore_write \
 	      tests/test_server_text_encoding tests/test_sampling tests/test_quality_api \
 	      tests/test_ssd_cache tests/test_engram \
 	      tests/test_session_state tests/test_session_state_gpu \

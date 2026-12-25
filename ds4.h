@@ -203,11 +203,6 @@ typedef struct {
     uint64_t cap;
 } ds4_session_snapshot;
 
-typedef struct {
-    char *path;
-    uint64_t bytes;
-} ds4_session_payload_file;
-
 int ds4_engine_open(ds4_engine **out, const ds4_engine_options *opt);
 
 void ds4_engine_close(ds4_engine *e);
@@ -557,11 +552,6 @@ int ds4_session_eval_output_head_from_hc(ds4_session *s,
 #define DS4_SESSION_LAYER_PAYLOAD_U32_FIELDS 14u
 
 uint64_t ds4_session_payload_bytes(ds4_session *s);
-int ds4_session_stage_payload(ds4_session *s, ds4_session_payload_file *out,
-                              char *err, size_t errlen);
-int ds4_session_write_staged_payload(const ds4_session_payload_file *payload,
-                                     FILE *fp, char *err, size_t errlen);
-void ds4_session_payload_file_free(ds4_session_payload_file *payload);
 int ds4_session_save_payload(ds4_session *s, FILE *fp, char *err, size_t errlen);
 int ds4_session_load_payload(ds4_session *s, FILE *fp, uint64_t payload_bytes, char *err, size_t errlen);
 int ds4_session_save_snapshot(ds4_session *s, ds4_session_snapshot *snap, char *err, size_t errlen);

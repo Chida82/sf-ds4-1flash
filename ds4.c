@@ -29337,27 +29337,6 @@ static int payload_read_tokens_for_rebuild(FILE *fp, uint32_t count,
                                &remaining, err, errlen);
 }
 
-static int payload_copy_file_bytes(FILE *src, FILE *dst, uint64_t bytes, char *err, size_t errlen) {
-    uint8_t *buf = xmalloc(DS4_SESSION_IO_CHUNK);
-    int rc = 0;
-    while (bytes != 0) {
-        const size_t n = bytes > DS4_SESSION_IO_CHUNK ? DS4_SESSION_IO_CHUNK : (size_t)bytes;
-        if (fread(buf, 1, n, src) != n) {
-            payload_set_err(err, errlen, "failed to read staged session payload");
-            rc = 1;
-            break;
-        }
-        if (fwrite(buf, 1, n, dst) != n) {
-            payload_set_err(err, errlen, "failed to write staged session payload");
-            rc = 1;
-            break;
-        }
-        bytes -= n;
-    }
-    free(buf);
-    return rc;
-}
-
 static DS4_MAYBE_UNUSED uint64_t layer_attn_state_bytes(uint32_t ratio) {
     const uint32_t coff = ratio == 4 ? 2u : 1u;
     return (uint64_t)coff * DS4_N_HEAD_DIM * coff * ratio * sizeof(float);
@@ -30107,88 +30086,7 @@ uint64_t ds4_session_payload_bytes(ds4_session *s) {
 #endif
 }
 
-int ds4_session_write_staged_payload(const ds4_session_payload_file *payload,
-                                     FILE *fp, char *err, size_t errlen) {
-    if (!payload || !payload->path || !fp) {
-        payload_set_err(err, errlen, "invalid staged session payload");
-        return 1;
-    }
-    FILE *src = fopen(payload->path, "rb");
-    if (!src) {
-        payload_set_err(err, errlen, "failed to open staged session payload");
-        return 1;
-    }
-    int rc = payload_copy_file_bytes(src, fp, payload->bytes, err, errlen);
-    if (fclose(src) != 0 && rc == 0) {
-        payload_set_err(err, errlen, "failed to close staged session payload");
-        return 1;
-    }
-    return rc;
-}
-
-void ds4_session_payload_file_free(ds4_session_payload_file *payload) {
-    if (!payload) return;
-    if (payload->path) {
-        unlink(payload->path);
-        free(payload->path);
-    }
-    memset(payload, 0, sizeof(*payload));
-}
-
-int ds4_session_stage_payload(ds4_session *s, ds4_session_payload_file *out,
-                              char *err, size_t errlen) {
-    if (!out) {
-        payload_set_err(err, errlen, "invalid session payload staging request");
-        return 1;
-    }
-    memset(out, 0, sizeof(*out));
-    if (!s || !s->checkpoint_valid) {
-        payload_set_err(err, errlen, "session has no valid checkpoint to stage");
-        return 1;
-    }
-
-    char tmpl[] = "/tmp/sf-ds4-1flash-session-payload.XXXXXX"; /* sf: avoid sibling collisions. */
-    int fd = mkstemp(tmpl);
-    if (fd < 0) {
-        payload_set_err(err, errlen, "failed to create staged session payload");
-        return 1;
-    }
-    FILE *fp = fdopen(fd, "wb");
-    if (!fp) {
-        int saved = errno;
-        close(fd);
-        unlink(tmpl);
-        if (errlen) snprintf(err, errlen, "failed to open staged session payload: %s",
-                             strerror(saved));
-        return 1;
-    }
-
-    int rc = ds4_session_save_payload(s, fp, err, errlen);
-    if (rc == 0 && fflush(fp) != 0) {
-        payload_set_err(err, errlen, "failed to flush staged session payload");
-        rc = 1;
-    }
-    off_t pos = -1;
-    if (rc == 0) {
-        pos = ftello(fp);
-        if (pos < 0) {
-            payload_set_err(err, errlen, "failed to measure staged session payload");
-            rc = 1;
-        }
-    }
-    if (fclose(fp) != 0 && rc == 0) {
-        payload_set_err(err, errlen, "failed to close staged session payload");
-        rc = 1;
-    }
-    if (rc != 0) {
-        unlink(tmpl);
-        return 1;
-    }
-    out->path = ds4_strdup(tmpl);
-    out->bytes = (uint64_t)pos;
-    return 0;
-}
-
+/* sf-ablate(kv-staging): the /tmp payload copy; the store writes the payload straight into its cache file */
 int ds4_session_save_payload(ds4_session *s, FILE *fp, char *err, size_t errlen) {
     if (!s || !fp || !s->checkpoint_valid) {
         payload_set_err(err, errlen, "session has no valid checkpoint to save");
