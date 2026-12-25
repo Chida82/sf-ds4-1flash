@@ -227,6 +227,37 @@ static void compare_case(const float *logits, float *scratch, uint32_t n,
     }
 }
 
+/* Random rows, from a few candidates to more than the shortlist holds, with
+ * ties at the maximum and non-finite scores. */
+static void compare_random_rows(uint32_t rows) {
+    enum { N = 1021 };
+    float logits[N], scratch[N];
+    uint64_t data = 0x51ed270b9f3a77c5ULL;
+    uint32_t wrong = 0;
+    for (uint32_t row = 0; row < rows; row++) {
+        const uint32_t n = N - row % 16;
+        const float spread = (float)(1u << (row % 8));
+        for (uint32_t i = 0; i < n; i++)
+            logits[i] = (float)(data_rng_next(&data) >> 44) / 1048576.0f * spread;
+        if (row % 3 == 0)
+            for (int k = 0; k < 4; k++)
+                logits[(data_rng_next(&data) >> 33) % n] = spread;
+        if (row % 5 == 0) {
+            logits[(data_rng_next(&data) >> 33) % n] = NAN;
+            logits[(data_rng_next(&data) >> 33) % n] = INFINITY;
+            logits[(data_rng_next(&data) >> 33) % n] = -INFINITY;
+        }
+        uint64_t ref_rng = row, opt_rng = row;
+        const float temperature = row % 2 ? 1.0f : 0.6f;
+        const int ref = reference_sample(logits, n, temperature, 0, 1.0f, 0.05f, &ref_rng);
+        const int opt = ds4_test_sample_logits(logits, n, temperature, 0, 1.0f, 0.05f,
+                                               &opt_rng, scratch);
+        wrong += ref != opt || ref_rng != opt_rng;
+    }
+    CHECK(wrong == 0, "random rows: %u of %u differ", wrong, rows);
+    printf("sampling min-p: %u random rows, %u differ\n", rows, wrong);
+}
+
 static void check_greedy_argmax_case(const float *logits, uint32_t n,
                                      int expected, const char *label) {
     uint64_t unrolled_rng = 0x1234u;
@@ -409,6 +440,22 @@ int main(void) {
                  (uint32_t)(sizeof(boundary_logits) / sizeof(boundary_logits[0])),
                  1.0f, 0, 1.0f, 0.05f, "min-p-boundary");
 
+    /* Keep the maximum in the scalar tail and cross the shortlist capacity. */
+    for (uint32_t i = 0; i < semantic_n; i++) logits[i] = -100.0f;
+    logits[semantic_n - 2] = 0.0f;
+    logits[15] = nextafterf(cutoff, -INFINITY);
+    logits[16] = nextafterf(cutoff, INFINITY);
+    logits[32] = cutoff;
+    compare_case(logits, scratch, semantic_n - 1, 1.0f, 0, 1.0f, 0.05f,
+                 "sparse-min-p-cutoff-and-tail");
+    for (uint32_t i = 0; i < 255; i++) logits[15 + 16 * i] = 0.0f;
+    logits[16] = logits[32] = -100.0f;
+    compare_case(logits, scratch, semantic_n - 1, 1.0f, 0, 1.0f, 0.005f,
+                 "sparse-min-p-tied");
+    logits[0] = 0.0f;
+    compare_case(logits, scratch, semantic_n - 1, 1.0f, 0, 1.0f, 0.005f,
+                 "dense-min-p-tied");
+
     const float tied_logits[] = {
         2.0f, 2.0f, 2.0f, 1.0f, 1.0f, 0.0f, -INFINITY, NAN,
     };
@@ -441,6 +488,14 @@ int main(void) {
             1.0f, 0, 1.0f, 0.05f, &null_opt_rng, NULL);
     CHECK(null_ref == null_opt && null_ref_rng == null_opt_rng,
           "null probability scratch fallback mismatch");
+
+    const float masked[] = {NAN, -INFINITY, 1, 7, 7, INFINITY, -3, 0, 7, 8, NAN};
+    for (uint32_t n = 8; n <= 11; n++) {
+        compare_case(masked, scratch, n, 0.8f, 0, 0.95f, 0.0f, "masked-top-p");
+        compare_case(masked, scratch, n, 1.0f, 0, 1.0f, 1.1f, "empty-filter-first-maximum");
+    }
+
+    compare_random_rows(10000);
 
     const float nonfinite_logits[] = {-INFINITY, NAN, INFINITY, NAN};
     float nonfinite_scratch[sizeof(nonfinite_logits) /
