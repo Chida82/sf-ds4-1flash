@@ -222,6 +222,18 @@ part of the prefix.
 
 `--tool-memory-max-ids` bounds this map.
 `--disable-exact-dsml-tool-replay` disables it for diagnostic comparisons.
+
+`/v1/messages` and `/v1/responses` continue the live session from the ids of
+the tool results. When the request also replays the history, that history must
+be the one the call came from: same system prompt, tools and messages before
+the call, whether or not the reasoning is sent back. A client that compacts or
+edits older messages gets an ordinary prefill of what it sent. A request with
+only tool results has no history to compare and continues as before.
+
+`/v1/messages` reports a failed generation as an `api_error` (HTTP 500, or an
+`error` event in a stream), and a matched stop sequence as `stop_sequence`
+with its text. `/v1/responses` reports an answer cut by the token limit with
+the reason `max_output_tokens`.
 Use `--trace /tmp/ds4-trace.txt` to record prompt rendering, cache decisions,
 generated text, and tool-parser events. Traces can contain sensitive content.
 
