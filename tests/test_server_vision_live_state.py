@@ -79,6 +79,8 @@ def chat(args, messages, label, max_tokens=16):
         "model": args.model, "messages": messages, "temperature": 0,
         "reasoning_effort": "none", "max_tokens": max_tokens})
     assert status == 200, (label, status, reply)
+    # Decode errors can arrive in an otherwise successful HTTP response.
+    assert reply["choices"][0]["finish_reason"] != "error", (label, reply)
     usage = reply["usage"]
     cached = usage["prompt_tokens_details"]["cached_tokens"]
     print("  %-24s prompt=%-6d cached=%-6d" % (

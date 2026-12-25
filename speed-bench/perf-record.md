@@ -3192,6 +3192,48 @@ zero and no metric below: kept under the intake rule (about 250 runtime
 lines). D3 alone was not measured, since D3 and D4 together are well
 outside resolution and share one switch, as upstream.
 
+## 930-980 upstream review (2026-12-25)
+
+Model 1214, SSD streaming. Each branch against `main` at `41f61adc`.
+
+**970 S4, fp16 compressed KV rows (#1279).** `ab_bench.py --bitwise`, `82GB`,
+26 valid pairs, 4 dropped for GPU frequency; tokens and logits identical.
+
+| Metric | main | fp16 | Gain | 95% interval | Pairs |
+|---|---|---|---|---|---|
+| decode 2048 | 30.7 t/s | 30.6 | +0.4% | -1.1 .. +2.7 | 8 |
+| decode 8192 | 31.1 t/s | 31.0 | +0.8% | -2.3 .. +3.0 | 8 |
+| append +300 | 2.77 s | 2.71 | +1.0% | -0.0 .. +2.0 | 8 |
+| append +1500 | 6.30 s | 6.30 | +0.2% | -1.4 .. +1.1 | 8 |
+| ttft 5000 | 13.1 s | 13.1 | +0.5% | -0.8 .. +1.1 | 10 |
+
+No speed change; it is kept for space. An 80K checkpoint goes from 525 to
+320 MB (-39%), context buffers at 100000 tokens from 8822 to 8578 MiB. A file
+written by `main` loads and gives the same answer.
+
+**980, sampler without sorting (#1469).** 256 score rows of a decode after 2048
+tokens, min-p 0.05, top-k and top-p off, CPU time per token: 487 to 53 us at
+temperature 1, the same at 0.6 and 2; tokens and random state identical.
+512 tokens at a fixed seed give the same text. Greedy decode is untouched, so
+the harness does not see it.
+
+**950 S5, vision attention (#1274).** Encoder time, median of 7:
+
+| Image rows out | main | new |
+|---|---|---|
+| 169 (earth) | 304 ms | 153 |
+| 480 (text) | 2190 ms | 603 |
+| 748 (screenshot) | 5579 ms | 1153 |
+| 943 (3840x2160) | 10182 ms | 1900 |
+
+The kernel is within 1e-6 relative RMS of a double-precision reference, but
+the final embeddings move by 1.2-3.1%. That is the encoder's own sensitivity:
+the old kernel with its output changed by 5e-7 moves them by 1.2-2.6%, since
+each layer rounds to BF16. Four of five fixture answers are identical, one is
+worded differently; the perturbed old kernel also rewords one. The largest
+query, key or value over six images is 13.75, against fp16's 65504, so
+#1440's F32 tiles are not needed.
+
 ## Adding a row
 
 1. `SF_PARITY_FLAGS=--ssd-streaming tools/parity-check.sh sf-ds4-1flash` from
