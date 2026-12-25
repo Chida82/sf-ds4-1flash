@@ -154,8 +154,15 @@ Start with the matching language GGUF and `--vision FILE`; see
 
 OpenAI chat and Responses accept inline PNG/JPEG data URIs. Anthropic accepts
 base64 image sources. Remote URLs and server-side file paths are rejected.
-Image blocks preserve their order in the request. The limit is 16 images and
+Image blocks preserve their order in the request. The limit is 256 images and
 a 64 MiB HTTP body.
+
+A checkpoint on disk cannot name an image, so a conversation that holds images
+is never stored. An image request does store the text conversation it replaces,
+and it stores and loads the text before its first image. An image whose
+encoding holds a NaN or an infinity fails the request. The grounding markers
+(`<｜box｜>`, `<｜ref｜>`, `<｜point｜>`, `<｜polygon｜>` and their closers) are
+single tokens in assistant messages and ordinary text everywhere else.
 
 ## Disk KV cache
 

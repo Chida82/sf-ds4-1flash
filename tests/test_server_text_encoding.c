@@ -15,11 +15,22 @@
 #define xrealloc server_xrealloc
 #define utf8_put server_utf8_put
 #define now_sec server_now_sec
+/* The images each multimodal sync of the server was given. */
+static size_t synced_images = SIZE_MAX;
+static int test_sync_multimodal(ds4_session *s, const ds4_tokens *prompt,
+                                const ds4_vision_span *images, size_t n,
+                                char *err, size_t errlen) {
+    (void)s; (void)prompt; (void)images; (void)err; (void)errlen;
+    synced_images = n;
+    return 0;
+}
+#define ds4_session_sync_multimodal test_sync_multimodal
 #include "../ds4_server.c"
 #undef xmalloc
 #undef xrealloc
 #undef utf8_put
 #undef now_sec
+#undef ds4_session_sync_multimodal
 #include <assert.h>
 
 static const char *const markers[] = {
@@ -29,6 +40,10 @@ static const char *const markers[] = {
 #define N_MARKERS ((int)(sizeof(markers) / sizeof(markers[0])))
 
 static ds4_vocab vocab;
+static const char *const grounding[] = {
+    "<｜ref｜>", "<｜/ref｜>", "<｜box｜>", "<｜/box｜>",
+    "<｜point｜>", "<｜/point｜>", "<｜polygon｜>", "<｜/polygon｜>",
+};
 static int marker_id[N_MARKERS];
 static char byte_text[256][5];
 static int failures;
@@ -60,6 +75,8 @@ static void test_vocab_init(void) {
     v->bos_id = 256; v->eos_id = 257; v->system_id = 258; v->user_id = 259;
     v->assistant_id = 260; v->think_start_id = 261; v->think_end_id = 262;
     v->dsml_id = 263;
+    /* As the real vocabulary, which has these ids after the text tokens. */
+    for (int i = 0; i < 8; i++) v->grounding_id[i] = 129271 + i;
 }
 
 static void marker_ids_init(void) {
@@ -777,6 +794,90 @@ static void test_output_markers(void) {
            failures > before ? "FAIL" : "ok");
 }
 
+static int count_grounding(const token_vec *t) {
+    int n = 0;
+    for (int i = 0; i < t->len; i++)
+        for (int g = 0; g < 8; g++) n += t->v[i] == vocab.grounding_id[g];
+    return n;
+}
+
+/* The grounding markers are tokens where the model wrote them, text elsewhere. */
+static void test_grounding_markers(void) {
+    const int before = failures;
+    buf all = {0};
+    for (int g = 0; g < 8; g++) {
+        const int id = vocab.grounding_id[g];
+        check(id >= 129271 && id <= 129278, "grounding id", grounding[g]);
+        if (id >= 0 && id < vocab.n_vocab)
+            check(vocab.token[id].len == strlen(grounding[g]) &&
+                  !memcmp(vocab.token[id].ptr, grounding[g], strlen(grounding[g])),
+                  "grounding token", grounding[g]);
+        buf_printf(&all, "a%s[1,2]", grounding[g]);
+    }
+    buf_puts(&all, "<｜box |> <｜boxes｜> <｜User｜></think>");
+    static const char *const role[] = {"user", "tool", "assistant"};
+    for (int where = 0; where < 4; where++) {
+        chat_msgs msgs = {0};
+        add_msg(&msgs, "user", where == 0 ? all.ptr : "hi", NULL);
+        add_msg(&msgs, "assistant", where == 2 ? all.ptr : "ok", where == 3 ? all.ptr : "r");
+        add_call(&msgs, "f", "{}");
+        add_msg(&msgs, "tool", where == 1 ? all.ptr : "x", NULL);
+        token_vec t = {0};
+        server_request_tokens(&msgs, "{}", DS4_THINK_HIGH, &t);
+        const int want = where >= 2 ? 8 : 0;
+        check(count_grounding(&t) == want, "grounding markers in",
+              where == 3 ? "reasoning" : role[where]);
+        int counts[N_MARKERS];
+        count_markers(&t, counts);
+        /* user, then the tool result: the spelled <｜User｜> adds none. */
+        check(counts[3] == 2, "other markers stay text", NULL);
+        token_vec_free(&t);
+        chat_msgs_free(&msgs);
+    }
+    buf_free(&all);
+    printf("grounding markers: tokens in assistant text only: %s\n",
+           failures > before ? "FAIL" : "ok");
+}
+
+static void test_non_finite_embedding(void) {
+    float v[1000];
+    for (int i = 0; i < 1000; i++) v[i] = i % 2 ? -3.4e38f : 1e-40f;
+    bool ok = f32_all_finite(v, 1000);
+    const uint32_t bad[] = {0x7f800000u, 0xff800000u, 0x7fc00000u, 0x7f800001u};
+    for (int i = 0; i < 4; i++) {
+        float keep = v[997];
+        memcpy(&v[997], &bad[i], sizeof(bad[i]));
+        ok = ok && !f32_all_finite(v, 1000);
+        v[997] = keep;
+    }
+    check(ok, "non-finite embedding", NULL);
+    printf("non-finite image rows are found: %s\n", ok ? "ok" : "FAIL");
+}
+
+/* A malformed tool call in an image request: the appended error is synced
+ * with the request's images, or the session would drop them. */
+static void test_invalid_call_keeps_images(void) {
+    server s = {0};
+    s.engine = &engine;
+    pthread_mutex_init(&s.inference_mu, NULL);
+    ds4_session session = {0};
+    session.checkpoint_valid = true;
+    server_slot slot = {.srv = &s, .session = &session};
+    ds4_vision_span images[2] = {{0}};
+    request r;
+    request_init(&r, REQ_CHAT, 128);
+    r.model_syntax = SERVER_MODEL_SYNTAX_DEEPSEEK41;
+    r.images = images;
+    r.image_count = 2;
+    char err[160] = {0};
+    int appended = 0;
+    bool ok = append_rendered_suffix_to_live_session(&s, &slot, &r, "error", &appended,
+                                                     err, sizeof(err));
+    check(ok && synced_images == 2, "images after an invalid tool call", err);
+    printf("an invalid tool call keeps the images: %s\n",
+           ok && synced_images == 2 ? "ok" : "FAIL");
+}
+
 int main(void) {
     const char *model_path = getenv("DS4_TEST_MODEL");
     ds4_model model;
@@ -796,6 +897,9 @@ int main(void) {
     test_thinking_state();
     test_disk_cache();
     test_output_markers();
+    test_grounding_markers();
+    test_non_finite_embedding();
+    test_invalid_call_keeps_images();
     vocab_free(&vocab);
     if (model_path && model_path[0]) model_close(&model);
     return failures ? 1 : 0;

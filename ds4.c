@@ -26143,6 +26143,7 @@ struct ds4_vocab {
     int arg_value_start_id;
     int arg_value_end_id;
     int dsml_id;
+    int grounding_id[8]; /* <｜ref｜> <｜/ref｜>, then box, point and polygon */
     int im_start_id;
     int im_end_id;
     int endoftext_id;
@@ -27378,6 +27379,15 @@ static void vocab_load(ds4_vocab *vocab, const ds4_model *model) {
     vocab->arg_value_start_id = -1;
     vocab->arg_value_end_id = -1;
     vocab->dsml_id = vocab_lookup(vocab, "｜DSML｜");
+    /* The model writes these in answers about images. */
+    static const char *const grounding[] = {
+        "<｜ref｜>", "<｜/ref｜>", "<｜box｜>", "<｜/box｜>",
+        "<｜point｜>", "<｜/point｜>", "<｜polygon｜>", "<｜/polygon｜>",
+    };
+    for (int i = 0; i < 8; i++)
+        if (!table_get(&vocab->token_to_id, grounding[i], strlen(grounding[i]),
+                       &vocab->grounding_id[i]))
+            vocab->grounding_id[i] = -1;
 }
 
 static void vocab_free(ds4_vocab *vocab) {
@@ -27490,6 +27500,14 @@ static bool special_token_at(const ds4_vocab *vocab, const char *p, int *token, 
         {"<arg_value>",            vocab->arg_value_start_id},
         {"</arg_value>",           vocab->arg_value_end_id},
         {"｜DSML｜",                vocab->dsml_id},
+        {"<｜ref｜>",               vocab->grounding_id[0]},
+        {"<｜/ref｜>",              vocab->grounding_id[1]},
+        {"<｜box｜>",               vocab->grounding_id[2]},
+        {"<｜/box｜>",              vocab->grounding_id[3]},
+        {"<｜point｜>",             vocab->grounding_id[4]},
+        {"<｜/point｜>",            vocab->grounding_id[5]},
+        {"<｜polygon｜>",           vocab->grounding_id[6]},
+        {"<｜/polygon｜>",          vocab->grounding_id[7]},
         {"<|im_start|>",           vocab->im_start_id},
         {"<|im_end|>",             vocab->im_end_id},
         {"<|endoftext|>",          vocab->endoftext_id},
@@ -32256,6 +32274,17 @@ int ds4_chat_append_multimodal_message(
     return 1;
 }
 
+/* On the bits: -ffast-math lets the compiler drop isfinite(). */
+static bool f32_all_finite(const float *v, size_t n) {
+    uint32_t bad = 0;
+    for (size_t i = 0; i < n; i++) {
+        uint32_t bits;
+        memcpy(&bits, &v[i], sizeof(bits));
+        bad |= (bits & 0x7f800000u) == 0x7f800000u;
+    }
+    return !bad;
+}
+
 static int ds4_engine_vision_encode_image(
         ds4_engine            *e,
         const ds4_image       *image,
@@ -32319,6 +32348,12 @@ static int ds4_engine_vision_encode_image(
     if (!embedding) {
         if (error && error_cap)
             snprintf(error, error_cap, "unable to allocate vision output");
+        return 0;
+    }
+    if (ok && !f32_all_finite(embedding, (size_t)token_count * DS4_N_EMBD)) {
+        free(embedding);
+        if (error && error_cap)
+            snprintf(error, error_cap, "the vision encoder returned a non-finite value");
         return 0;
     }
     if (!ok) {
