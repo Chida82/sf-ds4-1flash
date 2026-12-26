@@ -23,7 +23,7 @@ Rules for every task:
 
 - [x] 3.1 Harness A/B against `main`: short-96/128/150, append-tiny, append (+300, +512, +1500), bitwise. Result: table with CIs. Result: perf-record "910": ttft 512 +24.7%, 96-150 +36 to +43%, append +300 +5.6%.
 - [x] 3.2 D4 gate. Result: kept or rejected; if rejected, a Rejected-ideas row and stop. Result: kept.
-- [ ] 3.3 If kept: README `short` table, this tree against `f9d70f7`. Result: ttft 512 both columns. Open: measured 6.8 s ds4 against 5.7 s here with thermal protection on; the README table needs `fanboost pause` and a commit to cite.
+- [x] 3.3 If kept: README `short` table, this tree against ds4 at the merge-base. Result: `ea2f1b37` against `dd23541`, 512-token prompt 6.6 s against 7.3 s; `speed-bench/readme-20261226`.
 
 ## 4. Record
 

@@ -68,63 +68,66 @@ On a 128 GB Mac this model always runs with `--ssd-streaming` (see
 
 | Measurement | ds4 t/s | sf t/s | sf vs ds4 | sf `--boost` t/s | sf `--boost` vs ds4 |
 |---|---:|---:|---:|---:|---:|
-| *commit* | `3ac9b79` | `efc12ccc` | *+ is better* | `efc12ccc` | *+ is better* |
-| prefill, first 2048 tokens | 194.9 | 181.5 | -6.9% | 181.7 | -6.8% |
-| prefill, +2048 to context 4096 | 232.0 | 321.7 | +38.7% | 323.1 | +39.3% |
-| prefill, +4096 to context 8192 | 374.1 | 480.9 | +28.6% | 487.4 | +30.3% |
-| prefill, +8192 to context 16384 | 510.4 | 625.2 | +22.5% | 662.6 | +29.8% |
-| prefill, +16384 to context 32768 | 624.4 | 735.0 | +17.7% | 784.6 | +25.7% |
-| generation, context 2048 | 22.3 | 33.9 | +52.1% | 33.7 | +51.3% |
-| generation, context 8192 | 25.4 | 33.3 | +31.1% | 33.0 | +30.0% |
-| generation, context 32768 | 23.6 | 32.7 | +38.5% | 32.6 | +38.3% |
-| steady decode, context 2048 | 24.9 | 34.8 | +40.1% | 34.7 | +39.6% |
-| steady decode, context 8192 | 26.9 | 34.2 | +27.2% | 34.1 | +26.8% |
-| steady decode, context 32768 | 25.4 | 33.5 | +32.2% | 33.8 | +33.1% |
+| *commit* | `dd23541` | `ea2f1b37` | *+ is better* | `ea2f1b37` | *+ is better* |
+| prefill, first 2048 tokens | 193.3 | 181.9 | -5.9% | 181.8 | -5.9% |
+| prefill, +2048 to context 4096 | 218.4 | 325.6 | +49.1% | 325.5 | +49.0% |
+| prefill, +4096 to context 8192 | 337.0 | 485.4 | +44.0% | 489.3 | +45.2% |
+| prefill, +8192 to context 16384 | 485.8 | 630.6 | +29.8% | 666.2 | +37.1% |
+| prefill, +16384 to context 32768 | 613.8 | 745.0 | +21.4% | 791.4 | +28.9% |
+| generation, context 2048 | 21.9 | 35.1 | +60.2% | 35.1 | +60.1% |
+| generation, context 8192 | 25.5 | 33.7 | +32.2% | 33.8 | +32.5% |
+| generation, context 32768 | 23.4 | 33.0 | +41.1% | 33.5 | +42.8% |
+| steady decode, context 2048 | 24.6 | 35.8 | +45.4% | 35.8 | +45.4% |
+| steady decode, context 8192 | 27.0 | 34.7 | +28.6% | 34.6 | +28.3% |
+| steady decode, context 32768 | 24.8 | 34.1 | +37.6% | 34.3 | +38.2% |
 
 First token after each prefill, same runs:
 
 | Context | ds4 ms | sf ms | sf vs ds4 | sf `--boost` ms | sf `--boost` vs ds4 |
 |---|---:|---:|---:|---:|---:|
-| *commit* | `3ac9b79` | `efc12ccc` | *- is better* | `efc12ccc` | *- is better* |
-| 2048 | 627 | 127 | -79.8% | 129 | -79.5% |
-| 4096 | 322 | 123 | -61.6% | 128 | -60.2% |
-| 8192 | 312 | 128 | -59.0% | 141 | -54.9% |
-| 16384 | 334 | 138 | -58.7% | 115 | -65.5% |
-| 32768 | 409 | 124 | -69.6% | 144 | -64.9% |
+| *commit* | `dd23541` | `ea2f1b37` | *- is better* | `ea2f1b37` | *- is better* |
+| 2048 | 650 | 94 | -85.6% | 98 | -84.9% |
+| 4096 | 328 | 136 | -58.6% | 131 | -60.0% |
+| 8192 | 327 | 131 | -60.0% | 124 | -62.2% |
+| 16384 | 384 | 111 | -71.2% | 124 | -67.6% |
+| 32768 | 334 | 139 | -58.4% | 114 | -65.7% |
 
 **Chat-sized turns**, same bench from 512 to 1536 tokens in steps of 512, 16
 generated tokens:
 
 | Measurement | ds4 | sf | sf vs ds4 |
 |---|---:|---:|---:|
-| *commit* | `3ac9b79` | `efc12ccc` | *- is better* |
-| 512-token prompt, prefill | 7.0 s | 8.2 s | +17.0% |
-| its first token | 0.69 s | 0.11 s | -84.1% |
-| +512 tokens at 512, prefill | 19.1 s | 3.4 s | -81.9% |
-| its first token | 0.04 s | 0.10 s | +184% |
-| +512 tokens at 1024, prefill | 18.5 s | 3.3 s | -82.1% |
-| its first token | 0.04 s | 0.10 s | +189% |
+| *commit* | `dd23541` | `ea2f1b37` | *- is better* |
+| 512-token prompt, prefill | 7.3 s | 6.6 s | -9.7% |
+| its first token | 0.56 s | 0.13 s | -76.7% |
+| +512 tokens at 512, prefill | 19.1 s | 3.1 s | -83.7% |
+| its first token | 0.04 s | 0.10 s | +172% |
+| +512 tokens at 1024, prefill | 18.4 s | 3.0 s | -83.6% |
+| its first token | 0.04 s | 0.09 s | +156% |
 
-A 512-token turn in a running conversation costs ds4 19 s and sf 3.5 s, first
+A 512-token turn in a running conversation costs ds4 19 s and sf 3.2 s, first
 token included. ds4 runs every append under 1024 tokens token by token once
 the expert cache holds half the experts; sf runs it as one layer sweep from
-256 tokens (`770`; AGENTS.md, SSD streaming), and since `840` that sweep reads
-only the experts its rows selected. The token-by-token path leaves the next
-token's experts in the cache, so ds4's first token after an append takes 36-37
-ms against sf's 0.10 s, which the 15 s saved on the prefill more than pays
+256 tokens (`770`; AGENTS.md, SSD streaming). Since `840` that sweep reads
+only the experts its rows selected, and since `910` it starts reading the next
+layer's likely experts early. The token-by-token path leaves the next
+token's experts in the cache, so ds4's first token after an append takes 36-38
+ms against sf's 0.09-0.10 s, which the 15 s saved on the prefill more than pays
 for. Three runs each, from the same protocol as the tables above; the CSVs are
-in `speed-bench/readme-20261219/short`.
+in `speed-bench/readme-20261226/short`.
 
-**Cold start is the one place ds4 leads.** The 512-token prompt and the first
-2048-token frontier of the sweep are the first prefill of a freshly started
-process, for both builds: ds4 takes 7.0 s against sf's 8.2 s there, and 194.9
-tokens/s against 181.5. In sf that first prefill includes about 4.5 s a
-process pays once, on its first request (measured on the server; AGENTS.md,
-SSD streaming). It is a particular scenario: a server started once and kept
-running pays it on its first request only, and every later turn is the steady
-state the other rows measure, where sf is ahead on every prompt, append and
-decode figure. This fork tunes for that steady state and does not trade it
-for start-up time.
+**The first 2048-token prompt is the one place ds4 leads.** The 512-token
+prompt and the first 2048-token frontier of the sweep are the first prefill of
+a freshly started process, for both builds. At 2048 tokens ds4 reads 193.3
+tokens/s against sf's 181.9, because it finds part of the model in the file
+cache ([speed-bench/perf-record.md](speed-bench/perf-record.md), `900`); at 512
+tokens sf takes 6.6 s against 7.3 s (before `910` it was behind, 8.2 against
+7.0). In sf a process's first prefill includes about 4.5 s it pays once, on its
+first request (measured on the server; AGENTS.md, SSD streaming). It is a
+particular scenario: a server started once and kept running pays it on its
+first request only, and every later turn is the steady state the other rows
+measure, where sf is ahead on every prompt, append and decode figure. This fork
+tunes for that steady state and does not trade it for start-up time.
 
 sf locks its 9.37 GiB of static weights at this cache (`760`; AGENTS.md, SSD
 streaming), while ds4 leaves them pageable. Pageable static weights cost time
@@ -132,16 +135,20 @@ once the file cache is full and free memory sits at the kernel's floor: the
 GPU then waits for the kernel to wire them. That is the state every run here
 starts in. The first 2048 tokens went from 144.4 tokens/s (`82GB`, before
 `760`, the same day: [speed-bench/readme-20261107](speed-bench/readme-20261107))
-to 181.2, and read 181.5 in this session. ds4's prefill to 4096 is the noisiest
-row: its five runs spread over 227.4-253.7 tokens/s.
+to 181.2, and read 181.9 in this session.
+
+ds4's own prefill varies between sessions and versions: this session, on
+`dd23541`, read 5 to 10% less from 4096 to 16384 than the one of 2026-12-19 on
+`3ac9b79`. Against that session sf itself gained 1 to 3% on steady decode
+(`720`) and under 1.5% on these prefill rows.
 
 **Every run starts from the same cool chip, and the long ones end hot.**
-Before each run the fans cool the chip to 43.7 °C and macOS back to thermal
+Before each run the fans cool the chip to 43.2 °C and macOS back to thermal
 pressure Nominal; then plain runs follow Apple's fan curve. An sf sweep takes
-85 s: the chip reaches 101-102 °C and macOS stays at Nominal. ds4's takes
-100-102 s, peaks at 100-101 °C and passes through Moderate. With
-`--boost` the fans run at their maximum and the chip peaks at 93-99 °C. In a
-sweep this short that buys +6% on the prefill to 16384 and +7% on the one to
+84 s: the chip reaches 101 °C. ds4's takes 103-106 s and peaks at
+100-101 °C. macOS stays at Nominal in both. With
+`--boost` the fans run at their maximum and the chip peaks at 99-100 °C. In a
+sweep this short that buys +6% on the prefill to 16384 and on the one to
 32768, which come last when the chip is hottest, under 1% on steady decode,
 and 0-1% on the first three frontiers; in a 30-minute session of requests
 it is worth about 4-5% (see `--boost` below).
@@ -151,18 +158,18 @@ first token depends on which expert pages earlier processes left in the page
 cache: the same build read 0.10-0.14 s in one series of runs and 0.15-0.21 s
 in the next, after a ds4 run had passed through
 ([speed-bench/perf-record.md](speed-bench/perf-record.md), README sweep
-protocol). Here single sf runs read 0.08-0.33 s, and the medians per frontier
-0.12-0.14 s. Against ds4's 0.28-0.72 s the comparison holds; between the two
+protocol). Here single sf runs read 0.08-0.19 s, and the medians per frontier
+0.09-0.14 s. Against ds4's 0.26-0.76 s the comparison holds; between the two
 sf columns the differences are within that noise.
 
 Greedy output is token-identical to ds4 on ASCII prompts (parity oracle, ten
 of eleven; the eleventh is explained below).
 
-**How it was measured** on 2026-12-19 by `speed-bench/readme_bench.py sweep`.
-The builds compared are ds4 at the merge-base `3ac9b79` and this child at
-`main` `efc12ccc`, on DeepSeek V4.1 Flash Q2 (`1214`), with the GGUF on the internal drive
-only (the second-drive columns of the same session are in
-[A second drive](#a-second-drive)).
+**How it was measured** on 2026-12-26 by `speed-bench/readme_bench.py sweep`.
+The builds compared are ds4 at the merge-base `dd23541` and this child at
+`main` `ea2f1b37`, on DeepSeek V4.1 Flash Q2 (`1214`), with the GGUF on the internal drive
+only (the second-drive figures in [A second drive](#a-second-drive) are from
+an earlier session).
 - Both run `ds4-bench` (here `sf-ds4-1flash-bench`) on *I Promessi Sposi* with
   `--ssd-streaming --ssd-streaming-cache-experts 80GB`, context frontiers from
   2048 to 32768 doubling, and 128 generated tokens per frontier. Each frontier
@@ -171,17 +178,17 @@ only (the second-drive columns of the same session are in
   continued use. Each build's block drops the GGUF from the page cache once,
   runs two discarded warm-ups, then its measured runs back to back: ds4's five
   first, then the sf columns, rotated. Each build thus starts from the page
-  cache its own earlier runs left: 29 GiB of the GGUF for ds4, 26 GiB for
+  cache its own earlier runs left: 28 GiB of the GGUF for ds4, 26 GiB for
   sf. That cache is worth about a tenth on the first 2048 tokens: in
   November sf read 163 tokens/s there when every run started from a dropped
   cache, 181 with the cache its own runs left.
-- Before every run `fanboost max` until the chip is at or below 43.7 °C (its
+- Before every run `fanboost max` until the chip is at or below 43.2 °C (its
   lowest reading in 60 s of full fans after the warm-up, plus 2 °C) and macOS
   reports Nominal, then back to Apple's curve, with fanboost's own thermal
   protection paused. Chip and fans are sampled every 2 s with
   `fanboost status`, thermal pressure and GPU clock every second with mactop.
   The CSVs, medians and per-run conditions are in
-  `speed-bench/readme-20261219/sweep`; the protocol is in
+  `speed-bench/readme-20261226/sweep`; the protocol is in
   `speed-bench/README.md`, "README tables".
 - "Generation" counts all 128 tokens, including the first one after the
   prefill; "steady decode" leaves that first token out.
@@ -257,6 +264,10 @@ enclosures and links will give different figures.
   APFS it costs nothing: a store takes 6.5 ms less than on the internal SSD,
   a load 4 ms more.
 
+The figures of this section predate `910` and `720`, which are not in
+`efc12ccc`. Both make the plain columns faster (512-token rows and decode);
+the copy has not been measured with them.
+
 Measured on 2026-12-19 (`main` at `efc12ccc`, model `1214`) by
 `speed-bench/readme_bench.py shapes`: the A/B harness's prompt, append,
 decode and short-turn shapes, expert cache **`80GB`**, copy on APFS, three
@@ -313,9 +324,9 @@ when the GPU clock is the limit, faster reads matter less
 ([speed-bench/perf-record.md](speed-bench/perf-record.md), External drive
 after 268).
 
-Upstream's bench sweep from [Speed](#speed), same session and protocol, with
-the copy (gain against the internal SSD only, + is better, *within noise* as
-above):
+Upstream's bench sweep from [Speed](#speed), same protocol, on 2026-12-19 at
+`efc12ccc`, with the copy (gain against the internal SSD only, + is better,
+*within noise* as above):
 
 | Measurement | sf t/s | sf + copy t/s | Gain | sf + copy `--boost` t/s | Gain |
 |---|---:|---:|---:|---:|---:|
@@ -404,8 +415,8 @@ Why these values:
 - **256K allocated**, as a long session needs. Its buffers take 9.75 GiB,
   against 7.81 GiB at 32K.
 
-Results, measured on 2026-12-19 in the same `readme_bench.py sweep` session as
-**Against ds4** (five runs, medians), with the same rows:
+Results, measured on 2026-12-19 by `readme_bench.py sweep` (five runs,
+medians; before `910` and `720`), with the rows of **Against ds4**:
 
 | Measurement | sf `80GB` t/s | `max_performance_80` t/s |
 |---|---:|---:|

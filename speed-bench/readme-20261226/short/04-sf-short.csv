@@ -1,0 +1,4 @@
+ctx_tokens,prefill_tokens,prefill_tps,gen_tokens,gen_tps,gen_first_ms,gen_steady_tokens,gen_steady_tps,kvcache_bytes
+512,512,76.50,16,31.49,93.248,15,36.19,12971060
+1024,512,164.50,16,30.74,103.000,15,35.96,14939188
+1536,512,169.43,16,31.11,91.273,15,35.49,0
