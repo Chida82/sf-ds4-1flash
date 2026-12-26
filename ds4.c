@@ -22932,6 +22932,7 @@ static uint32_t ds41_carry_cap(uint32_t ctx) {
     X(block_selected, DS41_INDEX_BATCH * 2048u) \
     X(block_mask, (g->ctx + 7u) / 8u) X(block_list, 2048u) \
     X(heads, DS4_N_HEAD * DS4_N_HEAD_DIM) X(low, DS4_N_OUT_GROUP * DS4_N_LORA_O) \
+    X(rope_tab, 64u * 2u) \
     X(route_logits, DS4_N_EXPERT) X(route_probs, DS4_N_EXPERT) \
     X(selected, DS4_N_EXPERT_USED) X(route_weights, DS4_N_EXPERT_USED) \
     X(gate, DS4_N_EXPERT_USED * DS4_N_FF_EXP) \
@@ -22979,6 +22980,11 @@ typedef struct {
     ds41_prefill_row batch, *rows_view;
     ds41_prefill_row carry;
     ds4_gpu_tensor *prefill_tokens;
+    /* sf: 720 one-row decode only (ds41_graph_step): the attention HC weights
+     * wait for the query projection, which also stores the KV row; rope_tab
+     * holds this step's RoPE table when rope_tab_pos is pos + 1 (0: none). */
+    bool scalar_decode, hc_attn_deferred, kv_stored;
+    uint32_t rope_tab_pos;
     /* the mask whose candidates block_list holds (cleared when layer 20 writes a
      * mask); prefill rows are graph copies that read their own mask views */
     const ds4_gpu_tensor *block_list_mask;
@@ -23766,6 +23772,18 @@ static bool ds41_hc_mix(ds41_gpu_graph *g, const ds4_model *m,
      * same x), so it counts as steering for the route. */
     const bool hook = !ffn && g->closure_scale != 0.0f && g->closure_dirs;
     const bool steer = (!ffn && (ds41_steering_active(g) || ds41_steering2_active(g))) || hook;
+#ifdef __APPLE__
+    /* sf-ablate(perf): 720 upstream 26335c7's FFN half dropped; it needs the router and shared expert in one concurrent level, which streaming's split router does not have */
+    if (!ffn) {
+        g->hc_attn_deferred = !steer && g->scalar_decode && g->tp_world == 1 && !g->quality &&
+            fn->type == DS4_TENSOR_F16 && norm->type == DS4_TENSOR_F32 &&
+            l->attn_q_b->type == DS4_TENSOR_Q8_0 && l->attn_q_b->dim[0] == 1280 &&
+            l->attn_q_b->dim[1] == 32768 &&
+            ds4_gpu_dsv41_deferred_collapse(g->x, g->norm, residual, pre,
+                m->map, m->size, norm->abs_offset, DS4_RMS_EPS);
+        if (g->hc_attn_deferred) return true;
+    }
+#endif
     if (!steer && fn->type == DS4_TENSOR_F16 && !ds41_hc_block_input_off() &&
         ds4_gpu_dsv41_hc_block_input_rows(g->mix, g->x, g->norm, split, residual, pre, m->map, m->size,
                                           fn->abs_offset, scale->abs_offset, base->abs_offset, norm->abs_offset,
@@ -23791,9 +23809,10 @@ static bool ds41_hc_mix(ds41_gpu_graph *g, const ds4_model *m,
 }
 
 /* rope_il >= 0: the heads still carry their rope; that layer's inverse rope
- * folds into the projection (else it runs first). */
+ * folds into the projection (else it runs first). transformed: the attention
+ * reduce already wrote them inverse-roped and bf16-rounded. */
 static bool ds41_attention_low(ds41_gpu_graph *g, const ds4_model *m,
-                               const ds4_layer_weights *l, int rope_il) {
+                               const ds4_layer_weights *l, int rope_il, bool transformed) {
     const uint32_t groups = DS4_N_OUT_GROUP / g->tp_world;
     const uint32_t group0 = g->tp_rank * groups;
     uint64_t output_row;
@@ -23801,6 +23820,12 @@ static bool ds41_attention_low(ds41_gpu_graph *g, const ds4_model *m,
     const uint64_t offset = l->attn_output_a->abs_offset + (uint64_t)group0 * 1024u * output_row;
     const bool compressed = rope_il >= 0 && ds4_layer_compress_ratio((uint32_t)rope_il) != 0;
     /* sf-ablate(perf): d8d1523's low projection with the inverse rope folded in measured 2.1% slower decode on M5 (70 S4e) */
+#ifdef __APPLE__
+    if (transformed) {
+        if (!ds4_gpu_dsv41_attention_low_plain(g->low, m->map, m->size, offset,
+                                               4096, 1024, groups, g->heads)) return false;
+    } else
+#endif
     if ((rope_il >= 0 && !ds4_gpu_dsv41_rope_bf16(g->heads, DS4_N_HEAD_DIM, groups * 8u, 1,
                                                   g->pos, compressed, true)) ||
         !ds4_gpu_attention_output_low_q8_tensor(g->low, m->map, m->size, offset,
@@ -23824,13 +23849,13 @@ static bool ds41_attention_b(ds41_gpu_graph *g, const ds4_model *m,
 
 static bool ds41_attention_output(ds41_gpu_graph *g, const ds4_model *m,
                                   const ds4_layer_weights *l, int rope_il) {
-    return ds41_attention_low(g, m, l, rope_il) && ds41_attention_b(g, m, l);
+    return ds41_attention_low(g, m, l, rope_il, false) && ds41_attention_b(g, m, l);
 }
 
 /* The attention output expanded straight into the HC streams. */
 static bool ds41_attention_expand(ds41_gpu_graph *g, const ds4_model *m,
-                                  const ds4_layer_weights *l, int rope_il) {
-    if (!ds41_attention_low(g, m, l, rope_il)) return false;
+                                  const ds4_layer_weights *l, int rope_il, bool transformed) {
+    if (!ds41_attention_low(g, m, l, rope_il, transformed)) return false;
     if (l->attn_output_b->type == DS4_TENSOR_Q8_0 && !ds41_expand_fusion_off() &&
         ds4_gpu_dsv41_matmul_expand_rows(g->after_attn, m->map, m->size, l->attn_output_b->abs_offset,
             l->attn_output_b->dim[0], l->attn_output_b->dim[1], g->low, NULL, g->residual,
@@ -23908,6 +23933,18 @@ static bool ds41_index_q_project(ds41_gpu_graph *g, const ds4_model *m,
     return ds41_matmul(g->index_q, m, l->indexer_attn_q_b, g->qr, true);
 }
 
+/* The index query's rope + FP4_E8M0 quantization: one dispatch with this
+ * step's RoPE table (index sources are compressed layers), else two. */
+static bool ds41_index_q_rope_quantize(ds41_gpu_graph *g, uint32_t il, uint32_t pos) {
+#ifdef __APPLE__
+    if (ds4_layer_compress_ratio(il) != 0 && g->rope_tab_pos == pos + 1u &&
+        ds4_gpu_dsv41_rope_quantize_heads_tab(g->index_q, 128, DS4_N_INDEXER_HEAD, pos, true,
+                                              DS4_V41_FP4_E8M0, g->rope_tab)) return true;
+#endif
+    return ds41_rope(g->index_q, DS4_N_INDEXER_HEAD, 128, il, pos, false) &&
+        ds4_gpu_dsv41_quantize(g->index_q, 128, DS4_N_INDEXER_HEAD, DS4_V41_FP4_E8M0);
+}
+
 static bool ds41_attention_select_published(ds41_gpu_graph *g, const ds4_model *m,
                                             const ds4_layer_weights *l, uint32_t il) {
     const uint32_t pos = g->pos, ratio = ds4_layer_compress_ratio(il);
@@ -23915,8 +23952,7 @@ static bool ds41_attention_select_published(ds41_gpu_graph *g, const ds4_model *
     const uint32_t n_comp = ratio ? (pos + 1u) / ratio : 0u;
     if (n_comp && ds41_index_source(il)) {
         if (!ds41_index_q_project(g, m, l, il) ||
-            !ds41_rope(g->index_q, DS4_N_INDEXER_HEAD, 128, il, pos, false) ||
-            !ds4_gpu_dsv41_quantize(g->index_q, 128, DS4_N_INDEXER_HEAD, DS4_V41_FP4_E8M0) ||
+            !ds41_index_q_rope_quantize(g, il, pos) ||
             !ds41_matmul(g->index_weights, m, l->indexer_proj, g->norm, true)) return false;
         /* past layer 20 only its candidate blocks can be selected; the list is
          * built once per mask (upstream 2d5ef0d, 4ff3af6) */
@@ -23957,6 +23993,21 @@ static bool ds41_attention_project(ds41_gpu_graph *g, const ds4_model *m,
                                       m->map, m->size, DS4_RMS_EPS, 1u) &&
         !(ds41_norm(g->qr, g->qr, m, l->attn_q_a_norm) &&
           ds41_norm(g->kv, g->kv, m, l->attn_kv_a_norm))) return false;
+#ifdef __APPLE__
+    if (g->hc_attn_deferred) {
+        g->hc_attn_deferred = false;
+        if (rope_il < 0 || !ds4_gpu_dsv41_query_deferred_hc(g->q, g->mix, g->attn_split,
+                g->qr, g->residual, m->map, m->size, l->attn_q_b->abs_offset,
+                l->hc_attn_fn->abs_offset, l->hc_attn_scale->abs_offset, l->hc_attn_base->abs_offset,
+                g->pos, ds4_layer_compress_ratio((uint32_t)rope_il) != 0,
+                DS4_N_HC_SINKHORN_ITER, DS4_HC_EPS, DS4_RMS_EPS,
+                g->x, g->norm, rope_il ? g->ffn_split : g->pre, l->attn_norm->abs_offset,
+                g->kv, g->window[rope_il], (uint64_t)(g->pos % 128u) * 512u * 4u)) return false;
+        g->kv_stored = true;
+        if (roped) *roped = true;
+        return true;
+    }
+#endif
     if (rope_il >= 0 && l->attn_q_b->type == DS4_TENSOR_Q8_0 &&
         tensor_nbytes(l->attn_q_b->type, l->attn_q_b->dim[0], &q_row) &&
         ds4_gpu_dsv41_project_q(g->q, m->map, m->size,
@@ -23977,11 +24028,17 @@ static bool ds41_attention(ds41_gpu_graph *g, const ds4_model *m,
     const uint32_t heads = DS4_N_HEAD / g->tp_world;
     const uint32_t head0 = g->tp_rank * heads;
     bool q_roped = false;
+    g->kv_stored = false;
     if (!projected && !ds41_attention_project(g, m, l, (int)il, &q_roped)) return false;
     if ((!q_roped && !ds41_rope(g->q, heads, DS4_N_HEAD_DIM, il, pos, false)) ||
-        !ds41_rope_store(g->kv, g->window[il], (uint64_t)(pos % 128u) * 512u * 4u,
-                         DS4_N_HEAD_DIM, il, pos, DS4_V41_FP8_E8M0) ||
+        (!g->kv_stored && !ds41_rope_store(g->kv, g->window[il], (uint64_t)(pos % 128u) * 512u * 4u,
+                                           DS4_N_HEAD_DIM, il, pos, DS4_V41_FP8_E8M0)) ||
         !ds41_attention_select(g, m, l, il)) return false;
+#ifdef __APPLE__
+    /* with this step's RoPE table the reduce writes the heads the low projection reads */
+    const bool arm = !projected && g->rope_tab_pos == pos + 1u;
+    if (arm) ds4_gpu_dsv41_heads_once_arm(g->rope_tab, ratio != 0);
+#endif
     const uint32_t attended = n_comp < DS4_N_INDEXER_TOP_K ? n_comp : DS4_N_INDEXER_TOP_K;
     const uint32_t n_raw = pos + 1u < 128u ? pos + 1u : 128u;
     const uint64_t sinks = l->attn_sinks->abs_offset + (uint64_t)head0 * sizeof(float);
@@ -23989,18 +24046,24 @@ static bool ds41_attention(ds41_gpu_graph *g, const ds4_model *m,
     const bool staged = n_comp && ds4_gpu_dsv41_attention_decode(g->heads, m->map, m->size, sinks,
             g->q, g->window[il], n_raw, 128, (pos + 1u - n_raw) % 128u, g->compressed[owner],
             g->selected_comp, g->selected_kv, n_comp, attended, heads, DS4_N_HEAD_DIM);
-    if (!staged &&
-        ((n_comp && !ds4_gpu_dsv41_gather_kv(g->selected_kv, g->compressed[owner],
-                                             g->selected_comp, n_comp, attended)) ||
-         !ds4_gpu_attention_decode_heads_tensor(g->heads, m->map, m->size, sinks,
+    const bool decoded = staged ||
+        ((!n_comp || ds4_gpu_dsv41_gather_kv(g->selected_kv, g->compressed[owner],
+                                             g->selected_comp, n_comp, attended)) &&
+         ds4_gpu_attention_decode_heads_tensor(g->heads, m->map, m->size, sinks,
             g->q, g->window[il], n_raw, 128, (pos + 1u - n_raw) % 128u,
             g->selected_kv, 0, attended, NULL, 0,
-            heads, DS4_N_HEAD_DIM))) return false;
+            heads, DS4_N_HEAD_DIM));
+#ifdef __APPLE__
+    const bool transformed = arm && ds4_gpu_dsv41_heads_once_take();
+#else
+    const bool transformed = false;
+#endif
+    if (!decoded) return false;
     /* a caller that projects the heads itself gets them roped */
     if (projected)
         return ds4_gpu_dsv41_rope_bf16(g->heads, DS4_N_HEAD_DIM, heads, 1, pos,
                                        ds4_layer_compress_ratio(il) != 0, true) != 0;
-    if (g->tp_world != 2) return ds41_attention_expand(g, m, l, (int)il);
+    if (g->tp_world != 2) return ds41_attention_expand(g, m, l, (int)il, transformed);
     return ds41_attention_output(g, m, l, (int)il) &&
            ds41_sum_partial(g, g->block, il, DS4_TP_GATE_ATTN) && ds41_bf16(g->block, DS4_N_EMBD);
 }
@@ -24626,6 +24689,14 @@ static DS4_MAYBE_UNUSED bool ds41_graph_step(ds41_gpu_graph *g, const ds4_model 
                                  : "DS4_METAL_DISABLE_V41_DECODE_QUEUE");
     const bool flush_layers = queue_layers && g->tp_world == 1 &&
         !getenv("DS4_METAL_DISABLE_V41_DECODE_FLUSH");
+    g->scalar_decode = true;
+    g->rope_tab_pos = 0;
+#ifdef __APPLE__
+    /* one RoPE table per token (upstream f0b4f55), read by the attention reduce and the index query */
+    if (ok && logits && g->tp_world == 1 && !g->quality && ds4_gpu_commands_active() &&
+        !getenv("DS4_METAL_DISABLE_V41_ROPE_TABLE") &&
+        ds4_gpu_dsv41_rope_coeff_table(g->rope_tab, g->pos)) g->rope_tab_pos = g->pos + 1u;
+#endif
     for (uint32_t il = 0; ok && il < DS4_N_LAYER; il++) {
         const ds4_layer_weights *l = &w->layer[il];
         if (layer_resident)
@@ -24659,6 +24730,8 @@ static DS4_MAYBE_UNUSED bool ds41_graph_step(ds41_gpu_graph *g, const ds4_model 
         if (ok && drain && !layer_resident && il + 1u < DS4_N_LAYER)
             ok = ds4_gpu_begin_commands() != 0;
     }
+    g->scalar_decode = false;
+    g->rope_tab_pos = 0;
     for (uint32_t i = 0; i < 2; i++)
         if (reads[i]) ds4_engram_read_batch_finish(reads[i]);   /* a failure before its layer */
     if (ds4_gpu_commands_active() && !ds4_gpu_end_commands()) ok = false;
@@ -25940,7 +26013,7 @@ static bool ds41_graph_prefill_sweep(ds41_gpu_graph *g, const ds4_model *m,
                     for (uint32_t t = 0; ok && t < count; t++) {
                         row.heads = g->rows_view[t].heads;
                         row.low = g->rows_view[t].low;
-                        ok = ds41_attention_low(&row, m, l, -1);
+                        ok = ds41_attention_low(&row, m, l, -1, false);
                     }
                     if (ok) ok = ds41_matmul_batch(g->batch.block, m, l->attn_output_b,
                                                    g->batch.low, count, true);
