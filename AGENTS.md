@@ -220,6 +220,11 @@ single-token kernels instead of token by token, so its output is unchanged:
 +17-20% at 96-150 tokens, and the first generated token about 100 ms later
 (`DS4_METAL_DISABLE_V41_SHORT_GROUPED=1`). Appends under 256 tokens stay
 token by token: grouped, as upstream does, they were 6-27% slower here.
+Since `910` (upstream `f45833a`) such a sweep also runs the next layer's
+router on the current FFN input and reads the experts it guesses while the
+layer computes: a cold 512-token prompt went from 7.6 to 6.1 s and 96-150
+tokens gained 36-43%, bitwise. A wrong guess costs a read, never output
+(`DS4_METAL_DISABLE_V41_SHORT_FORECAST=1`).
 `make test-deepseek41-selective-sweep` compares both with whole-layer
 delivery while every undelivered expert is overwritten
 (`DS4_METAL_V41_SELECTIVE_SWEEP_POISON`), so a read of one would show.

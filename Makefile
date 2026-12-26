@@ -196,10 +196,11 @@ test-deepseek41-row-tail: tests/test_deepseek41_graph
 	./tests/test_deepseek41_graph deepseek-v4.1-flash.gguf --row-tail speed-bench/promessi_sposi.txt
 
 # sf: 840 one-tile and 64-255-row sweeps delivering only the selected experts (the rest
-# poisoned) == whole-layer delivery, bitwise.
+# poisoned) == whole-layer delivery, bitwise. Again with every guess of the next layer wrong (910).
 .PHONY: test-deepseek41-selective-sweep
 test-deepseek41-selective-sweep: tests/test_deepseek41_graph
 	./tests/test_deepseek41_graph deepseek-v4.1-flash.gguf --selective-sweep speed-bench/promessi_sposi.txt
+	DS4_METAL_TEST_V41_WRONG_FORECAST=1 ./tests/test_deepseek41_graph deepseek-v4.1-flash.gguf --selective-sweep speed-bench/promessi_sposi.txt
 
 # sf: 795 three engines opened and closed in turn: close gives back what the
 # engine wired (16 GiB cache each), and every cycle decodes the same logits.

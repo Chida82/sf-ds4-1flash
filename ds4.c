@@ -25517,13 +25517,69 @@ static uint32_t ds41_selective_sweep_max(void) {
     return rows <= 0 ? 0u : rows > 2048 ? 2048u : (uint32_t)rows;
 }
 
+/* sf: 910 (upstream f45833a) a selective sweep guesses the next layer's
+ * experts by running its router on this layer's FFN input, and reads the
+ * guesses while this layer computes. A guess only schedules reads: the next
+ * layer's own router decides what is used, and what was not guessed is read
+ * before its experts run. */
+typedef struct {
+    uint8_t guessed[2][DS4_MAX_EXPERT]; /* per slot: experts already read there */
+    uint32_t cap;                       /* guesses per layer; 0 = no forecast */
+    bool poison, profile, wrong;
+} ds41_selective;
+
+/* The ids and the weights share mix (24 floats a row), which HC no longer
+ * needs; the true router has already produced selected and route_weights. */
+static bool ds41_prefill_forecast(ds41_gpu_graph *g, const ds4_model *m,
+                                  const ds4_layer_weights *next, uint32_t count) {
+    ds41_prefill_row *b = &g->batch;
+    const uint64_t bytes = (uint64_t)count * DS4_N_EXPERT_USED * sizeof(int32_t);
+    ds4_gpu_tensor *ids = ds4_gpu_tensor_view(b->mix, 0, bytes);
+    ds4_gpu_tensor *weights = ds4_gpu_tensor_view(b->mix, bytes, bytes);
+    bool ok = ids && weights && ds4_gpu_begin_commands() &&
+        ds41_norm_batch(b->routed, b->x, m, next->ffn_norm, count) &&
+        ds41_matmul_batch(b->route_logits, m, next->ffn_gate_inp, b->routed, count, false) &&
+        ds4_gpu_router_select_batch_tensor(ids, weights, b->route_probs, m->map, m->size,
+            next->ffn_exp_probs_b->abs_offset, 0, 0, 0, 0, true, false, b->route_logits,
+            g->prefill_tokens, DS4_N_EXPERT, DS4_N_EXPERT_USED, DS4_EXPERT_WEIGHT_SCALE, count);
+    if (ds4_gpu_commands_active() && !ds4_gpu_end_commands()) ok = false;
+    ds4_gpu_tensor_free(ids);
+    ds4_gpu_tensor_free(weights);
+    return ok;
+}
+
+/* Experts many rows rank high come first. `wrong` (test) takes the ones no
+ * row chose instead. */
+static bool ds41_forecast_rank(const ds41_gpu_graph *g, uint32_t count, uint32_t cap, bool wrong,
+                               uint8_t guessed[DS4_MAX_EXPERT]) {
+    const int32_t *ids = ds4_gpu_tensor_contents(g->batch.mix);
+    if (!ids) return false;
+    uint32_t score[DS4_MAX_EXPERT] = {0};
+    for (uint32_t t = 0; t < count; t++) for (uint32_t j = 0; j < DS4_N_EXPERT_USED; j++) {
+        const uint32_t id = (uint32_t)ids[t * DS4_N_EXPERT_USED + j];
+        if (id < DS4_N_EXPERT) score[id] += DS4_N_EXPERT_USED - j;
+    }
+    for (uint32_t e = 0; wrong && e < DS4_N_EXPERT; e++) score[e] = !score[e];
+    for (uint32_t n = 0; n < cap; n++) {
+        uint32_t best = 0;
+        for (uint32_t e = 1; e < DS4_N_EXPERT; e++) if (score[e] > score[best]) best = e;
+        if (!score[best]) break;
+        score[best] = 0;
+        guessed[best] = 1;
+    }
+    return true;
+}
+
 /* The router runs in the open batch, which then drains so the CPU can read
  * the ids; the selected experts are delivered into the slot and bound, and
  * the experts run in a new batch. The kernels are those of ds41_moe_batch. */
 static bool ds41_selective_deliver(ds41_gpu_graph *g, const ds4_model *m,
                                    const ds4_layer_weights *l, uint32_t il, uint32_t count,
-                                   ds41_prefill_expert_slot *slot, bool poison, bool profile,
+                                   ds41_prefill_expert_slot slots[2], ds41_selective *sel,
                                    double t0) {
+    ds41_prefill_expert_slot *slot = &slots[il & 1u];
+    uint8_t *guessed = sel->guessed[il & 1u];
+    const bool poison = sel->poison, profile = sel->profile;
     if (!ds4_gpu_end_commands()) return false;
     const int32_t *selected = ds4_gpu_tensor_contents(g->batch.selected);
     if (!selected) return false;
@@ -25536,8 +25592,25 @@ static bool ds41_selective_deliver(ds41_gpu_graph *g, const ds4_model *m,
         wanted[id] = 1;
     }
     const double t1 = profile ? now_sec() : 0;
-    if (!ds41_prefill_expert_read_start(slot, m, l, il, wanted) ||
-        !ds41_prefill_expert_read_join(slot)) return false;
+    /* The guesses land in the same slot, each expert at its own offset. */
+    if (!ds41_prefill_expert_read_join(slot)) return false;
+    const double t_guess = profile ? now_sec() : 0;
+    const uint64_t guess_bytes = slot->model_bytes;
+    uint8_t missing[DS4_MAX_EXPERT];
+    uint32_t n_missing = 0;
+    for (uint32_t e = 0; e < DS4_N_EXPERT; e++)
+        n_missing += missing[e] = wanted[e] && !guessed[e];
+    /* The forecast runs on the GPU while the drive reads what is certain. */
+    if (n_missing && !ds41_prefill_expert_read_start(slot, m, l, il, missing)) return false;
+    ds41_prefill_expert_slot *next = NULL;
+    if (sel->cap && il + 1u < DS4_N_LAYER) {
+        uint8_t *next_guessed = sel->guessed[(il + 1u) & 1u];
+        memset(next_guessed, 0, DS4_MAX_EXPERT);
+        if (!ds41_prefill_forecast(g, m, l + 1, count) ||
+            !ds41_forecast_rank(g, count, sel->cap, sel->wrong, next_guessed)) return false;
+        next = &slots[(il + 1u) & 1u];
+    }
+    if (!ds41_prefill_expert_read_join(slot)) return false;
     /* Test only: overwrite what was not delivered, so a kernel that reads an
      * unselected expert changes the output instead of reading stale bytes. */
     for (uint32_t e = 0; poison && e < DS4_N_EXPERT; e++) if (!wanted[e]) {
@@ -25546,22 +25619,27 @@ static bool ds41_selective_deliver(ds41_gpu_graph *g, const ds4_model *m,
         for (unsigned j = 0; j < 3; j++) memset(slot->dst[j] + e * per[j], 0xFF, per[j]);
     }
     if (!ds4_gpu_stream_prefill_bind_layer(&slot->table, slot->tensor[0], slot->tensor[1],
-                                           slot->tensor[2]) ||
-        !ds4_gpu_begin_commands()) return false;
+                                           slot->tensor[2])) return false;
+    /* The other slot is free now: its layer has drained and is unbound. */
+    if (next && !ds41_prefill_expert_read_start(next, m, l + 1, il + 1u, sel->guessed[(il + 1u) & 1u]))
+        return false;
+    if (!ds4_gpu_begin_commands()) return false;
     if (profile)
-        fprintf(stderr, "ds4: V4.1 prefill layer=%u selected=%u from RAM %.3f GiB, model %.3f GiB, "
-                "replica %.3f GiB route_drain=%.3f deliver=%.3f ms\n", il, distinct,
-                slot->ram_bytes / 1073741824.0, slot->model_bytes / 1073741824.0,
-                slot->replica_bytes / 1073741824.0, (t1 - t0) * 1000, (now_sec() - t1) * 1000);
+        fprintf(stderr, "ds4: V4.1 prefill layer=%u selected=%u missing=%u from RAM %.3f GiB, model %.3f GiB, "
+                "replica %.3f GiB, guesses %.3f GiB route_drain=%.3f guess_wait=%.3f deliver=%.3f ms\n",
+                il, distinct, n_missing, n_missing ? slot->ram_bytes / 1073741824.0 : 0,
+                n_missing ? slot->model_bytes / 1073741824.0 : 0,
+                n_missing ? slot->replica_bytes / 1073741824.0 : 0, sel->cap ? guess_bytes / 1073741824.0 : 0,
+                (t1 - t0) * 1000, (t_guess - t1) * 1000, (now_sec() - t1) * 1000);
     return true;
 }
 
 static bool ds41_moe_selective(ds41_gpu_graph *g, const ds4_model *m,
                                const ds4_layer_weights *l, uint32_t il, uint32_t count,
-                               ds41_prefill_expert_slot *slot, bool poison, bool profile) {
-    const double t0 = profile ? now_sec() : 0;
+                               ds41_prefill_expert_slot slots[2], ds41_selective *sel) {
+    const double t0 = sel->profile ? now_sec() : 0;
     return ds41_moe_route_batch(g, m, l, count) &&
-        ds41_selective_deliver(g, m, l, il, count, slot, poison, profile, t0) &&
+        ds41_selective_deliver(g, m, l, il, count, slots, sel, t0) &&
         ds41_moe_experts_batch(g, m, l, il, count, false, true);
 }
 
@@ -25630,7 +25708,11 @@ static bool ds41_graph_prefill_sweep(ds41_gpu_graph *g, const ds4_model *m,
         ds41_prefill_expert_buffers_init(g, m, w, expert_slots);
     const bool selective = explicit_experts && !wide && g->tp_world == 1 && !g->image_count &&
         total_count <= ds41_selective_sweep_max();
-    const bool poison = selective && getenv("DS4_METAL_V41_SELECTIVE_SWEEP_POISON") != NULL;
+    ds41_selective sel = {.profile = profile,
+        .poison = selective && getenv("DS4_METAL_V41_SELECTIVE_SWEEP_POISON") != NULL,
+        .wrong = getenv("DS4_METAL_TEST_V41_WRONG_FORECAST") != NULL,
+        .cap = getenv("DS4_METAL_DISABLE_V41_SHORT_FORECAST") ? 0 :
+            total_count < 1536u ? 64u + total_count / 8u : 256u};
     /* sf: 840 a sweep S2 scheduled keeps the single-token kernels of the
      * token-by-token path it replaces, also when the reserve cannot hold the
      * explicit buffers and the layer is delivered whole.
@@ -25816,8 +25898,8 @@ static bool ds41_graph_prefill_sweep(ds41_gpu_graph *g, const ds4_model *m,
              * order per row are those of the token-by-token path. */
             if (ok && selective && !batch_hc && !batch_attention && !batch_moe) {
                 const ds4_layer_weights *l = &w->layer[il];
-                ok = ds41_selective_deliver(g, m, l, il, count, &expert_slots[il & 1u], poison,
-                                            profile, profile ? now_sec() : 0);
+                ok = ds41_selective_deliver(g, m, l, il, count, expert_slots, &sel,
+                                            profile ? now_sec() : 0);
                 for (uint32_t t = 0; ok && t < count; t++) {
                     row.pos = start + t;
 #define DS41_USE_SEL_ROW(name, width) row.name = g->rows_view[t].name;
@@ -25877,8 +25959,7 @@ static bool ds41_graph_prefill_sweep(ds41_gpu_graph *g, const ds4_model *m,
                 }
             }
             if (ok && batch_moe) {
-                ok = selective ? ds41_moe_selective(g, m, &w->layer[il], il, count,
-                                                    &expert_slots[il & 1u], poison, profile) :
+                ok = selective ? ds41_moe_selective(g, m, &w->layer[il], il, count, expert_slots, &sel) :
                     ds41_moe_batch(g, m, &w->layer[il], il, count, false);
                 DS41_STAGE("shared/routed ffn");
                 if (ok && batch_hc) {
