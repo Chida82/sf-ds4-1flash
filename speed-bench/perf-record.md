@@ -22,6 +22,7 @@ figures are in the named section.
 
 | Idea | Why it does not help here | Section |
 |---|---|---|
+| A fixed share of the prefill experts read through the file cache (`990`, 8/14/20 GiB) | First 2048 prompt of a process +6.7 to +8.1%, but in a server that stays up prefill -1% and decode -1.5 to -2.7%: the decode cache already supplies half of each layer, and the share takes the file cache from decode misses. | 990 |
 | Grouping 64-255-row appends into one selective pass (upstream `977ed6d`/`95dcfa3`, change `840` S2 on warm sessions) | Bitwise, but slower at every size: +64 -27%, +128 -15.8%, +150 -7.5%, +192 -5.9%, and the first token about 100 ms later. With the 82GB cache warm a token costs about 28 ms, less than a pass. Kept for first prompts only (+17-20%). | 840 short prompts and selective delivery |
 | Selective delivery for one-tile sweeps above 1024 rows (`DS4_METAL_V41_SELECTIVE_SWEEP_MAX=2048`) | append +1500 -3.5% (-3.8 .. -3.3), bitwise: that many rows select enough experts that reading them after the router loses to reading the whole layer during the previous one. | 840 short prompts and selective delivery |
 | Seed priority 1..8 after a prefill sweep (upstream `23d2654`'s seed half, change `810` S2) | On top of the 96-token decay: bitwise, decode +0.8/+0.5% (CIs crossing zero), appends -1.4% (+300, CI -1.9 .. -1.1), -0.6% (+1500) and -1.0% (+512 at 1024). The 1..32 rank priority stays. | 810 expert cache decay and seed weight |
@@ -3239,6 +3240,115 @@ the eleventh differs only through `940`'s tokenizer (docs/upstream-prs.md,
 Child divergences). The speed gate tripped on the short-answer prompts 3, 4
 and 5, as at the `3ac9b79` sync; five alternating runs of `main` before and
 after these changes give 18.5/18.4, 25.9/25.9 and 12.9/12.6 t/s.
+
+## 900 one-tile prefill against upstream (2026-12-26)
+
+Upstream `dd23541` and this child at `efc64178`, 1214, `80GB`, bench sweep
+2048 and 4096 with 128 tokens, the prompt text of the README tables. Blocks
+ds4, sf, sf, ds4; each block starts from an emptied file cache, then two
+warm-ups, two timed runs and one probed run; every run starts at 52 C or
+less, except two at 56 and 70.
+
+| Prefill t/s (medians of 4) | ds4 | sf | |
+|---|---:|---:|---:|
+| 2048 tokens | 197.2 | 172.3 | -12.6% |
+| +2048 at 2048 | 277.7 | 301.8 | +8.7% |
+| 2048 tokens, first run on an emptied file cache (2 runs) | 170.1 | 163.3 | -4.0% |
+
+Where the first 2048 rows go (probed runs, s over 40 layers; both probed runs
+of a build agree within 0.1 s, and the probes do not change the speed):
+
+| | wait for the experts | Engram | GPU | cache seed | total |
+|---|---:|---:|---:|---:|---:|
+| ds4 | 2.8 | 0.3 | 4.3 | 2.9 | 10.3 |
+| sf | 6.0 | 0.8 | 4.3 | 0.3 | 11.4 |
+
+**The gap is the drive, not the compute.** Both builds read 3.56 GiB per
+layer, 142 GiB in all, while the GPU works 100 ms on the layer before. ds4
+gets a layer in 248 ms, this child in 270; ds4 seeds its decode cache more
+slowly, but behind the same read, so it costs it nothing.
+
+**ds4's layer is shorter because part of it is in the file cache.** Before a
+run, 31.4 GiB of the GGUF are resident after a ds4 run and 17.6 after one of
+this child. ds4 also reads through `F_NOCACHE`, from addresses that are not
+page-aligned, and such a read leaves about a quarter of its range behind
+(`268`). `268` ended that here because the pages it left pushed the static
+weights out. Since `760` the statics are locked, so the reason is gone.
+
+**Verdict.** `86800a7` (two layer buffers) and `008c516` (cached experts not
+read again) are not the cause: no expert is cached in a process's first
+prompt, and the buffers do the same work. The gap is a fresh process's: see `990`.
+
+## 910 next-layer forecast in selective sweeps (2026-12-26)
+
+Upstream `f45833a`, on this child's explicit buffers: in a sweep of up to
+1024 rows, layer `il`'s FFN input also goes through layer `il+1`'s router,
+and the experts it picks (at most `64 + rows/8`, ranked over the rows) are
+read while layer `il` computes. The next layer's own router decides what is
+used; what was not guessed is read before its experts run. One difference
+from upstream: the forecast runs on the GPU while the drive already reads
+the experts that are certain, so it delays no read.
+
+A/B against `main` `efc64178`, `82GB`, 1214, 53 valid pairs, bitwise:
+
+| Metric | A | B | Gain | 95% CI | n |
+|---|---:|---:|---:|---|---:|
+| ttft 96 | 6.66 s | 4.63 s | +42.8% | +38.8 .. +46.0 | 10 |
+| ttft 128 | 7.71 s | 5.55 s | +39.1% | +37.2 .. +40.1 | 8 |
+| ttft 150 | 8.52 s | 6.21 s | +36.4% | +35.2 .. +37.5 | 8 |
+| ttft 512 | 7.56 s | 6.06 s | +24.7% | +24.3 .. +25.2 | 10 |
+| append +300 | 2.61 s | 2.47 s | +5.6% | +4.4 .. +6.8 | 8 |
+| append +1500 | 6.20 s | 6.19 s | +0.7% | -0.1 .. +2.5 | 8 |
+| append +64, +128, +192 | | | +0.3, +1.3, +1.6% | token by token, not touched | 9 |
+
+Decode hit rates are equal in every kind. The gain falls as the cache warms:
+an append finds most of its experts in RAM.
+
+Against ds4 `dd23541`, bench 512 to 1536 in steps of 512, `80GB`, this change
+together with `720`, medians of 3 after two warm-ups per build, `fanboost`'s
+thermal protection on (so not the README protocol):
+
+| Prefill | ds4 | sf |
+|---|---:|---:|
+| 512-token prompt, fresh process | 6.8 s | 5.7 s |
+| +512 at 512 | 19.2 s | 3.2 s |
+| +512 at 1024 | 18.5 s | 2.7 s |
+
+`make test-deepseek41-selective-sweep` now runs twice, the second time with
+`DS4_METAL_TEST_V41_WRONG_FORECAST=1`, which reads only experts the forecast
+did not pick: states and logits stay bitwise at every frontier in both, with
+every unselected expert overwritten.
+
+## 990 a share of the experts kept in the file cache (2026-12-26, not kept)
+
+The prefill reader took the experts below a fixed id, the same in every
+layer, through the file cache instead of `F_NOCACHE`
+(`DS4_METAL_V41_PREFILL_CACHED_GIB`, scratch switch).
+
+One process per run (`80GB`, bench 2048 and 4096, medians of 4, the file cache
+emptied before each block):
+
+| Share | prefill 2048 | +2048 at 2048 | steady decode |
+|---|---:|---:|---:|
+| 0 | 172.0 | 302.5 | 34.8 / 34.5 |
+| 8 GiB | 183.5 | 317.3 | 34.8 / 34.5 |
+| 14 GiB | 186.0 | 323.2 | 34.8 / 34.3 |
+| 20 GiB | 177.4 | 314.3 | 32.5 / 32.1 |
+
+One server that stays up (`82GB`, 32K), eight different prompts of 2059-2286
+tokens with 150-token answers, medians of requests 4-8:
+
+| Share | prompt tokens / time to first token | decode |
+|---|---:|---:|
+| 0 (2 servers) | 260.6, 258.6 | 31.7, 31.4 |
+| 8 GiB (2 servers) | 258.6, 257.4 | 31.0, 31.0 |
+| 14 GiB (1 server) | 256.7 | 30.7 |
+
+In a server the decode cache holds about half of every layer and the sweep
+copies those experts from it, so the drive no longer sets the pace; the
+share only takes file cache from the decode misses. The gain belongs to the
+first prompt of a process, which is not the state that counts
+(`AGENTS.md`). The same holds for the 2048 row of the table against ds4.
 
 ## Adding a row
 

@@ -261,13 +261,13 @@ grouped into the changes that evaluate them against this child (`800`):
 | Commit | Subject | Verdict |
 |---|---|---|
 | `4dd489e` | carry the last partial tile in the same SSD pass | adopt -> 850: bitwise, ttft 10000 +21.2% (perf-record, 850) |
-| `86800a7` | two reusable Metal layers (`ds4_gpu_stream_layers`) | candidate, 850 S2 deferred (this child's `100`/`268` explicit buffers) |
-| `008c516` | reuse cached experts during prefill | candidate, 850 S2 deferred (this child's cache blit of `100`) |
+| `86800a7` | two reusable Metal layers (`ds4_gpu_stream_layers`) | not taken: this child's `100`/`268` explicit buffers do the same; `900` measured no compute or scheduling gap |
+| `008c516` | reuse cached experts during prefill | not taken: this child's cache blit of `100` does the same (`900`) |
 | `2c2efba` | MXFP4 limit 2048, lookahead cap 256 | adopt, adapted -> 840 for the Q2 limit: selective delivery up to 1024 rows (2048 measured -3.5% on append +1500). The MXFP4 half and the lookahead cap are not reachable (Q2 only, no forecast) |
 | `da02932` | lookahead over the full MoE duration | history: 830 measured upstream's read-ahead at 0.98x decode on 1214 |
 | `cabeccf` | forecast for token-major prompt steps | history: 830 measured upstream's read-ahead at 0.98x decode on 1214 |
 | `bc6d1c6` | lend the prefill reserve to the decode cache | history: 860 measured the first token after a sweep 12-34% slower, decode gain not established |
-| `f45833a` | predict the next layer for short prompts | not ported (840 S3b): needs `a646358`'s forecast router, which `830` left out. Ceiling: the cold 512 distance to upstream, measured again by `870` |
+| `f45833a` | predict the next layer for short prompts | adopt, adapted -> 910: on this child's explicit buffers, the forecast concurrent with the certain reads; `a646358`'s decode forecast is not needed |
 | `5cbfdf9` | 32-255-row tails with single-token kernels while the layer is present | adopt -> 840: bitwise, ttft 2300 +52%, first token +155 ms (perf-record, 840) |
 | `977ed6d` | group single-row routes for 96-255 rows | adopt, adapted -> 840: rewritten on this child's two explicit buffers. Selective delivery: append +300 +135%, ttft 512 +45%; grouped first prompts +17-20%, bitwise. Appends are not grouped (-6 to -27% here) (perf-record, 840) |
 | `95dcfa3` | grouped routes from 64 rows | adopt -> 840: the 64-row threshold, first prompts only (96, 128 and 150 measured) |
