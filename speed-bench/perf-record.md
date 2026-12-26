@@ -3240,6 +3240,45 @@ Child divergences). The speed gate tripped on the short-answer prompts 3, 4
 and 5, as at the `3ac9b79` sync; five alternating runs of `main` before and
 after these changes give 18.5/18.4, 25.9/25.9 and 12.9/12.6 t/s.
 
+## 720 deferred HC weights and one RoPE table per token (2026-12-26)
+
+Upstream `26335c7` (attention half) and `f0b4f55`, which upstream runs only
+with the model resident (`!streaming`). Neither spans an expert read, so both
+run here under streaming:
+- the block input's collapse and norm go first, and the block's
+  hyper-connection weights run inside the query projection's dispatch, with
+  the KV row's rope and store;
+- one cos/sin table per token; the attention reduce writes its heads already
+  rotated back, and the index query is rotated and quantized in one dispatch.
+
+Fixed start temperature, one bench process per run, prompt 2048, 400 tokens,
+`80GB`, steady decode; each run set is the median of 4 to 6:
+
+| Build | tokens/s | |
+|---|---:|---:|
+| `main` `efc64178` | 34.70 | |
+| this change, both switches set | 34.67 | -0.1% |
+| this change | 35.73 | +3.0% |
+
+The six runs of the change lie within 35.71-35.78; the first round after the
+warm-up (29.75, 30.45) was still slow for `main` and for the switches-set run.
+Before the port, upstream's own tree with the guards lifted gave +1.1% for the
+table, +1.3% for the weights and +2.6% for both.
+
+Harness A/B against `main`, `82GB`, two sessions of 4 and 6 pairs (the second
+with `910` in B, which does not touch decode), bitwise PASS:
+
+| Metric | Session 1 | Session 2 | Pooled, 95% CI | n |
+|---|---:|---:|---|---:|
+| decode 2048 | +6.0% | +1.6% | +3.1%, +1.3 .. +6.0 | 10 |
+| decode 8192 | +5.2% | +2.5% | +3.6%, +2.2 .. +5.2 | 10 |
+| ttft 2500 | -0.0% | | | 4 |
+
+Appends of 64-192 tokens run token by token and gain too (+3.0, +4.2, +6.5%,
+2 pairs). `make test-deepseek41-decode-switch` passes for each switch at 64
+GiB of cache, and with the cache cut to 43 experts, where nearly every expert
+misses. A steered layer keeps the separate path; steered text matches `main`.
+
 ## Adding a row
 
 1. `SF_PARITY_FLAGS=--ssd-streaming tools/parity-check.sh sf-ds4-1flash` from

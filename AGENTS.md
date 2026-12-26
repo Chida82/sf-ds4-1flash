@@ -369,6 +369,15 @@ identical (`make test-deepseek41-decode-switch SWITCH=<env>`):
   `DS4_METAL_DISABLE_V41_SPLIT_REDUCE` (the Engram gate over 256 threads,
   upstream `e99dc21`); `check_literal_shapes` and `check_engram` compare them
   with the generic kernels bit for bit.
+- `DS4_METAL_DISABLE_V41_DEFERRED_HC` (`720`, upstream `26335c7`'s attention
+  half: the block input's collapse and norm run first, then its
+  hyper-connection weights run in the query projection's dispatch, with the
+  KV row's store; a steered layer keeps the separate path) and
+  `DS4_METAL_DISABLE_V41_ROPE_TABLE` (upstream `f0b4f55`: one cos/sin table
+  per token; the attention reduce writes its heads already rotated back, the
+  index query is rotated and quantized in one dispatch). Upstream runs both
+  only with the model resident. `test_deepseek41_metal --decode-overlap`
+  compares the kernels.
 - `DS4_METAL_DISABLE_V41_STREAM_PAIRS` (progressive dispatch of a decode
   miss, `920`, upstream `a804790`/`a6de644`: a missing expert's gate/up runs
   as soon as its two reads finish, on the pending-load buffers, and down runs
